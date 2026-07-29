@@ -1,0 +1,73 @@
+# MyTunnel
+
+> 一款面向 macOS 的原生 SSH 端口转发管理工具。当前处于 **Sprint S0（空壳阶段）**。
+
+## 项目状态
+
+| 阶段 | 状态 |
+| --- | --- |
+| S0 · 环境与脚手架 | ✅ 完成 |
+| S1 · M0 技术验证 | ⏳ 未开始 |
+| S2-S3 · MVP | ⏳ 未开始 |
+| S4-S5 · Beta | ⏳ 未开始 |
+| S6-S7 · v1.0 | ⏳ 未开始 |
+
+详细计划见 [PLAN.md](./PLAN.md)，设计见 [DESIGN.md](./DESIGN.md)。
+
+## 快速开始
+
+### 环境要求
+- macOS 13 Ventura 及以上
+- **Xcode 15+**（必需 — 提供 XCTest 与 App Bundling；Command Line Tools 只能编译库，不能跑测试和 App）
+- Swift 5.9+
+
+### 编译与运行
+
+```bash
+# 拉取依赖
+swift package resolve
+
+# 编译（Command Line Tools 也可）
+swift build
+
+# 运行 —— 需 Xcode 或经 xcodebuild 打成 .app
+swift run MyTunnel
+```
+
+### 用 Xcode 打开
+```bash
+open Package.swift
+```
+Xcode 会把 SwiftPM 包识别为工程，选 `MyTunnel` scheme 后 `⌘R` 即可运行。
+
+### 运行测试
+```bash
+swift test
+```
+
+### Lint
+```bash
+brew install swiftlint swiftformat   # 首次
+swiftlint lint --strict
+swiftformat --lint .
+```
+
+## 目录结构
+
+```
+Sources/
+├── App/           # 应用入口、AppDelegate、AppState
+├── UI/            # SwiftUI 视图（MainWindow / MenuBar / ...）
+├── Domain/        # 领域模型、TunnelManager、Supervisor（S2+ 填充）
+├── SSH/           # SSH 引擎抽象与实现（S1 填充）
+├── Persistence/   # SwiftData 存储（S2 填充）
+├── Platform/      # Keychain、NetworkMonitor 等（S2+ 填充）
+Tests/
+└── MyTunnelTests/
+```
+
+模块划分严格对应 [DESIGN.md 4.2](./DESIGN.md#42-模块划分swift-package-目录建议)。
+
+## 后续里程碑
+
+参见 [PLAN.md · Sprint 1](./PLAN.md)。

@@ -1,0 +1,385 @@
+# MyTunnel 开发计划（v1.0）
+
+> 依据：[DESIGN.md](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md)
+> 团队规模：1-2 人 · 粒度：Sprint + User Story · 目标：交付 v1.0 · 环境：本地 macOS（Xcode 15+）
+> 起始日期：2026-07-29 · 计划总时长：**12 周（3 个月）**
+
+---
+
+## 0. 计划总览
+
+采用 **11 周开发 + 1 周缓冲** 的滚动 Sprint 模型：
+
+| Sprint | 里程碑 | 周次 | 目标 | 交付物 |
+| --- | --- | --- | --- | --- |
+| S0 | 准备 | W0（半周） | 环境、仓库、脚手架 | 可跑通的空壳 App |
+| S1 | M0 · 技术验证 | W1 | libssh2 与系统 ssh 打通 Local Forward | 2 个可运行 Spike Demo |
+| S2 | M1 · MVP α | W2-W3 | 主窗口 + 手动连接 Local Forward | 内部可用 α 版 |
+| S3 | M1 · MVP β | W4 | Remote / Dynamic 转发 + 公钥认证 | 内部 β 版 |
+| S4 | M2 · Beta α | W5-W6 | 菜单栏、断线重连、ProxyJump | 灰度可用 |
+| S5 | M2 · Beta β | W7 | ~/.ssh/config 导入、通知、日志 UI | Beta 完整 |
+| S6 | M3 · RC | W8-W9 | Touch ID、导入导出、i18n、Sparkle | Release Candidate |
+| S7 | M3 · GA | W10 | 公证、DMG、Homebrew Cask | **v1.0 GA** |
+| S8 | 缓冲 | W11 | 修 Bug、性能优化、文档 | v1.0.1 补丁 |
+
+> **执行节奏建议**：每周一 Sprint Planning（30 分钟），每周五 Demo + Retro（30 分钟）。个人开发者可简化为周日晚上 15 分钟自我复盘。
+
+---
+
+## 1. Sprint 详细计划
+
+### Sprint 0 · 准备阶段（W0，3 天）
+
+#### 目标
+建立可持续迭代的工程基础。
+
+#### User Stories
+- **S0-1** 作为开发者，我希望有一个初始化好的 Xcode 项目，能一键 `⌘R` 启动一个空的菜单栏 App。
+- **S0-2** 作为开发者，我希望 Git 仓库有 `.gitignore` / `.editorconfig` / `SwiftLint` 规则。
+- **S0-3** 作为开发者，我希望 CI 在每次 push 时能跑 lint + build。
+
+#### Tasks
+| ID | 任务 | 估时 | 验收标准 |
+| --- | --- | --- | --- |
+| T0.1 | 创建 Xcode 项目 `MyTunnel`（macOS App，SwiftUI，最低 macOS 13） | 0.5d | `App/MyTunnelApp.swift` 存在且能编译 |
+| T0.2 | 建立目录结构（对照 [模块目录](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L184-L220)） | 0.5d | `UI/`、`Domain/`、`SSH/`、`Persistence/`、`Platform/`、`Tests/` 均存在 |
+| T0.3 | 集成 SwiftLint + SwiftFormat + pre-commit hook | 0.5d | `lint` 命令通过 |
+| T0.4 | 配置 GitHub Actions：lint + build + unit test | 0.5d | main 分支 CI badge 绿 |
+| T0.5 | 引入 SwiftLog、Sparkle 2 依赖（Package.swift 或 SPM） | 0.5d | `xcodebuild` 能解析依赖 |
+| T0.6 | 建立 `CHANGELOG.md`、`CONTRIBUTING.md`（可选） | 0.5d | 文档存在 |
+
+#### 交付物
+- 一个能编译运行、菜单栏显示一个占位图标的空壳 App
+- CI 绿灯
+
+#### 依赖
+- **无**（起点）
+
+---
+
+### Sprint 1 · 技术验证（M0，W1）
+
+#### 目标
+证明两个 SSH 引擎都能真实建立 Local Forward，为后续 MVP 铺路。
+
+#### User Stories
+- **S1-1** 作为开发者，我希望有一个 CLI Spike 能用 libssh2 建立到 `test-sshd` 的 SSH 连接并做 `-L 8080:localhost:80` 转发。
+- **S1-2** 作为开发者，我希望有一个 Swift 封装能用 `Process` 起 `/usr/bin/ssh -D 1080`，并从 stderr 读到成功事件。
+- **S1-3** 作为开发者，我希望本地能一键起一个测试 sshd 容器。
+
+#### Tasks
+| ID | 任务 | 估时 | 验收标准 |
+| --- | --- | --- | --- |
+| T1.1 | 编写 `docker-compose.test.yml`，起 OpenSSH 测试镜像（暴露 2222 端口，包含预置用户+key） | 0.5d | `docker compose up -d` 后 `ssh -p 2222 tester@localhost` 可连 |
+| T1.2 | 集成 libssh2（vcpkg / xcframework / 自编译），走通 `handshake + userauth_password + channel_direct_tcpip` | 2d | Spike 目标 [LibSSH2Engine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/LibSSH2Engine.swift) 中的 `spikeConnect()` 输出 "OK" |
+| T1.3 | 实现 `SystemSSHEngine` 最小骨架：`Process` + 参数拼装 + stderr 解析 | 1d | Spike 目标 [SystemSSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/SystemSSHEngine.swift) 中的 `spikeDynamic()` 能起 SOCKS |
+| T1.4 | 决策文档 ADR-001：Swift wrapper 选型（NMSSH vs 自封 libssh2） | 0.5d | 更新 `docs/adr/001-ssh-wrapper.md` |
+| T1.5 | 写 3 条最小单元测试跑通两个 Spike | 0.5d | `xcodebuild test` 全绿 |
+
+#### 交付物
+- 两个可跑的 Spike Demo
+- ADR-001 决策文档
+- 测试用 sshd 容器脚本
+
+#### 依赖
+- S0 完成
+
+#### 风险
+- libssh2 在 Apple Silicon 上的编译；预留 0.5d 备用工时。
+
+---
+
+### Sprint 2 · MVP α（M1 上半，W2-W3）
+
+#### 目标
+主窗口 + 数据模型 + 手动连接一条 Local Forward。
+
+#### User Stories
+- **S2-1** 作为用户，我希望在主窗口列表里看到我的所有隧道条目。
+- **S2-2** 作为用户，我希望点击 "+" 能添加一条 Local Forward（表单：名称、host、port、user、密码、本地端口、目标 host、目标端口）。
+- **S2-3** 作为用户，我希望点击行末尾的电源按钮连接/断开隧道并看到状态灯变化。
+- **S2-4** 作为用户，我希望密码存进 Keychain，重启后不用重新填。
+
+#### Tasks
+| ID | 任务 | 估时 | 交付到 |
+| --- | --- | --- | --- |
+| T2.1 | 定义 SwiftData 实体（参考 [5.1 实体设计](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L254-L314)） | 1d | [Domain/Models/](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Domain/Models/) |
+| T2.2 | 实现 `SwiftDataStore` 与最小 CRUD | 1d | [Persistence/SwiftDataStore.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Persistence/SwiftDataStore.swift) |
+| T2.3 | 实现 `KeychainStore`（`kSecClassGenericPassword`） | 0.5d | [Platform/KeychainStore.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Platform/KeychainStore.swift) |
+| T2.4 | `CredentialService`（Keychain 读写 + 触发密码弹窗） | 0.5d | [Domain/CredentialService.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Domain/CredentialService.swift) |
+| T2.5 | 抽象 `SSHEngine` 协议 & `LibSSH2Engine` 生产化 | 2d | [SSH/SSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/SSHEngine.swift) |
+| T2.6 | `ConnectionSupervisor`（Actor + 状态机骨架，见 [4.4 状态机](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L230-L248)） | 1.5d | [Domain/ConnectionSupervisor.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Domain/ConnectionSupervisor.swift) |
+| T2.7 | `TunnelManager` 单例 + 事件广播 | 1d | [Domain/TunnelManager.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Domain/TunnelManager.swift) |
+| T2.8 | 主窗口 SwiftUI：三栏布局（对照 [UI 草图](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L379-L394)） | 2d | [UI/MainWindow/](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/UI/MainWindow/) |
+| T2.9 | 隧道编辑器 Sheet（仅 Local Forward 字段） | 1.5d | [UI/TunnelEditor/](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/UI/TunnelEditor/) |
+| T2.10 | 单元测试：状态机 + Keychain 往返 | 1d | Tests/UnitTests/ |
+
+#### 交付物 α
+一个能"新建 → 保存 → 连接 → 看到状态灯绿 → 断开"的可用 App。
+
+#### 依赖
+- Sprint 1 完成
+- ADR-001 已定型
+
+#### 风险
+- SwiftData 在 macOS 13 需回落 Core Data；如目标下沉 13，需预留 0.5d 迁移。
+
+---
+
+### Sprint 3 · MVP β（M1 下半，W4）
+
+#### 目标
+补齐三种转发类型 + 公钥认证 + 基础错误提示。
+
+#### User Stories
+- **S3-1** 作为用户，我希望能新建 Remote Forward 与 Dynamic (SOCKS5) 隧道。
+- **S3-2** 作为用户，我希望能选择 `~/.ssh/id_*` 私钥（带 passphrase）来认证。
+- **S3-3** 作为用户，我希望连接失败时能看到清晰的错误提示（认证失败/端口占用/DNS 失败）。
+
+#### Tasks
+| ID | 任务 | 估时 |
+| --- | --- | --- |
+| T3.1 | `LibSSH2Engine` 补 `requestRemoteForward` 与 `startSOCKSProxy` | 2d |
+| T3.2 | 公钥认证 + passphrase Prompt（Touch ID 暂不接） | 1d |
+| T3.3 | 错误分类枚举 `TunnelError` + UI Toast 组件 | 1d |
+| T3.4 | 编辑器动态表单（根据 TunnelKind 显隐字段） | 1d |
+| T3.5 | 集成测试：三种转发类型 × 两种认证方式 | 1d |
+
+#### 交付物 β
+覆盖 [F1 隧道类型](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L47-L51) 全部 4 项（除 ProxyJump）的可用 App。
+
+#### 依赖
+- Sprint 2 完成
+
+---
+
+### Sprint 4 · Beta α（M2 上半，W5-W6）
+
+#### 目标
+菜单栏常驻 + 断线自动重连 + ProxyJump。
+
+#### User Stories
+- **S4-1** 作为用户，我希望关闭主窗口后仍能通过菜单栏控制隧道。
+- **S4-2** 作为用户，我希望网络中断后隧道能自动重连，无需我干预。
+- **S4-3** 作为用户，我希望能配置一条经过跳板机的隧道。
+
+#### Tasks
+| ID | 任务 | 估时 |
+| --- | --- | --- |
+| T4.1 | `MenuBarExtra` + 弹出面板（隧道列表 + 状态灯 + toggle） | 2d |
+| T4.2 | `NetworkMonitor`（NWPathMonitor）+ 与 Supervisor 联动 | 1d |
+| T4.3 | `ReconnectPolicy`（指数退避 1s→60s，可配置） | 1d |
+| T4.4 | `Reconnecting` 状态 UI + 重连计数展示 | 0.5d |
+| T4.5 | ProxyJump 引擎 A 实现（多跳 direct-tcpip） | 3d |
+| T4.6 | ProxyJump 引擎 B 实现（`ssh -J` 参数拼装） | 0.5d |
+| T4.7 | 编辑器新增 "Jump Chain" 编辑区（多行 host 添加） | 1d |
+| T4.8 | 单测：`ReconnectPolicy` 时序、`NetworkMonitor` mock | 1d |
+
+#### 交付物
+- 菜单栏可用
+- 断网 5 秒 → 恢复后自动重连成功
+- 至少一条经过 2 层跳板机的隧道跑通
+
+#### 依赖
+- Sprint 3 完成
+
+#### 风险
+- **libssh2 多跳实现是本 Sprint 最大不确定项**；如超期 2d 未跑通，切换到引擎 B 方案并在 [ADR-002](/Users/puqingrui/workspace/Projects/MyTunnel/docs/adr/002-proxyjump-fallback.md) 记录。
+
+---
+
+### Sprint 5 · Beta β（M2 下半，W7）
+
+#### 目标
+生态整合：读取系统配置、通知、可观测。
+
+#### User Stories
+- **S5-1** 作为老 SSH 用户，我希望能一键导入 `~/.ssh/config` 里的 Host。
+- **S5-2** 作为用户，我希望连接成功/失败会有 macOS 通知。
+- **S5-3** 作为用户，我希望有一个日志窗口能筛选并复制诊断信息。
+
+#### Tasks
+| ID | 任务 | 估时 |
+| --- | --- | --- |
+| T5.1 | `SSHConfigParser`（支持 Host / HostName / Port / User / IdentityFile / ProxyJump / Include） | 2d |
+| T5.2 | "导入 ssh_config" 向导 UI | 1d |
+| T5.3 | `NotificationService`（UNUserNotificationCenter） | 0.5d |
+| T5.4 | 日志窗口：RingBuffer + 按隧道/等级过滤 + 复制脱敏 | 2d |
+| T5.5 | ssh-agent 集成（读取 `SSH_AUTH_SOCK`） | 1d |
+| T5.6 | 单测：SSHConfigParser 边界用例 | 0.5d |
+
+#### 交付物
+- Beta 版本发送给 5-10 名种子用户
+
+#### 依赖
+- Sprint 4 完成
+
+---
+
+### Sprint 6 · RC（M3 上半，W8-W9）
+
+#### 目标
+安全、体验、国际化、更新通道齐备。
+
+#### User Stories
+- **S6-1** 作为用户，我希望用 Touch ID 解锁 Keychain 里的密码。
+- **S6-2** 作为用户，我希望能导出/导入 JSON 配置分享给同事。
+- **S6-3** 作为国际用户，我希望能在英文界面下使用。
+- **S6-4** 作为用户，我希望 App 会自动检测更新。
+
+#### Tasks
+| ID | 任务 | 估时 |
+| --- | --- | --- |
+| T6.1 | Touch ID：`LAContext` + `SecAccessControl(.biometryCurrentSet)` | 1d |
+| T6.2 | Host Key 校验 UI（首次弹窗、变更强提示） | 1.5d |
+| T6.3 | 导入/导出 JSON（参考 [5.3 导入导出格式](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L321-L345)） | 1d |
+| T6.4 | i18n：`Localizable.strings` 中/英，字符串审计 | 1.5d |
+| T6.5 | Sparkle 2 集成 + EdDSA 签名 appcast | 1d |
+| T6.6 | 偏好设置窗口（4 个 Tab：通用/网络/安全/高级） | 2d |
+| T6.7 | 登录启动（SMAppService） + URL Scheme `mytunnel://` | 1d |
+| T6.8 | 可访问性检查（VoiceOver 走查） | 0.5d |
+
+#### 交付物
+- Release Candidate
+- 完整功能自测报告（Excel/Markdown）
+
+#### 依赖
+- Sprint 5 完成
+- **前置**：需要 Apple Developer 账号已经开通（Team ID 可用）
+
+---
+
+### Sprint 7 · GA（M3 下半，W10）
+
+#### 目标
+发布 v1.0：签名 → 公证 → 分发。
+
+#### User Stories
+- **S7-1** 作为用户，我希望从官网下载的 DMG 拖拽即用，不被 Gatekeeper 拦。
+- **S7-2** 作为用户，我希望能 `brew install --cask mytunnel` 装。
+
+#### Tasks
+| ID | 任务 | 估时 |
+| --- | --- | --- |
+| T7.1 | Developer ID Application 签名 + Hardened Runtime + Entitlements 精修 | 1d |
+| T7.2 | `notarytool submit` + `stapler` CI 化 | 1d |
+| T7.3 | `create-dmg` 生成带背景图的 DMG | 0.5d |
+| T7.4 | 官网静态站（可用 GitHub Pages + Astro/VitePress） | 1d |
+| T7.5 | Homebrew Cask 提交 PR | 0.5d |
+| T7.6 | Release Notes + 首屏截图 + Feature Video (15s) | 1d |
+| T7.7 | GA 冒烟测试（新装 mac、Intel + AS 各 1 台） | 0.5d |
+
+#### 交付物
+- **v1.0 GA**
+- 官网上线
+- Homebrew Cask PR 合并（可能拖到 Sprint 8）
+
+#### 依赖
+- Sprint 6 完成 + Developer 账号 + Sparkle appcast 托管地址
+
+---
+
+### Sprint 8 · 缓冲（W11）
+
+#### 目标
+稳定线上、修 Bug、补文档。
+
+#### 任务池
+- 处理 GA 后一周内用户反馈
+- 性能采样（Instruments，验收 [2.2 非功能指标](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L88-L98)：≥50 隧道、CPU <1%、内存 <100MB）
+- 写 `docs/USER_GUIDE.md`（如用户需要）
+- 决定 v1.1 优先级（对照 [12. 里程碑 M4](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L516-L516)：CLI / URL Scheme / 诊断视图）
+
+#### 交付物
+- v1.0.1 补丁包（如需要）
+- v1.1 计划草案
+
+---
+
+## 2. 关键依赖 & 前置条件
+
+| 前置条件 | 何时需要 | 备注 |
+| --- | --- | --- |
+| Xcode 15+、macOS 13+ SDK | S0 | 已具备 ✅ |
+| Docker Desktop（跑测试 sshd） | S1 | 需安装 |
+| Apple Developer 账号 | S6-S7 | **务必提前 2 周申请**（个人 99 美金/年） |
+| Sparkle appcast 托管（S3 / GitHub Pages） | S6 | 免费 |
+| 域名 + 官网 | S7 | 可选，也可以只用 GitHub Release |
+| Homebrew Cask 账号 | S7 | 免费 |
+
+---
+
+## 3. 交叉活动（每个 Sprint 都做）
+
+- **代码评审**：即使是单人，也应 PR-based 走一遍，让 CI 跑完再合。
+- **测试覆盖**：核心 Domain 层覆盖率目标 ≥ 70%（参考 [10. 测试策略](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L482-L491)）。
+- **文档同步**：如设计发生偏差，回写到 [DESIGN.md](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md) 或产出 ADR（`docs/adr/NNN-title.md`）。
+- **依赖升级**：每 Sprint 末 `swift package update`，观察 CI 是否变红。
+
+---
+
+## 4. 风险登记（Risk Register）
+
+| # | 风险 | 概率 | 影响 | 触发 Sprint | 应对 |
+| --- | --- | --- | --- | --- | --- |
+| R1 | libssh2 编译/算法兼容问题 | 中 | 高 | S1 | 引擎 B 兜底，写入 ADR |
+| R2 | ProxyJump 多跳 libssh2 复杂度超预期 | 中 | 中 | S4 | 提前评估，超期即切换引擎 B |
+| R3 | Apple Notarization 被拒 | 低 | 高 | S7 | 在 S3 就跑一次公证冒烟；预留 1d buffer |
+| R4 | Sandbox 访问 `~/.ssh` 受限 | 中 | 中 | S5 | 用 Security-Scoped Bookmark 或先不上架 MAS |
+| R5 | Touch ID API 版本兼容 | 低 | 低 | S6 | 降级为密码解锁 |
+| R6 | 个人时间被打断（生病 / 加班） | 中 | 中 | 任意 | 保留 W11 buffer；关键路径任务前置 |
+
+---
+
+## 5. 关键指标（每周复盘检查）
+
+| 指标 | 目标 |
+| --- | --- |
+| 已合并 PR 数 | ≥ 3 / 周 |
+| CI 通过率 | ≥ 95% |
+| 单元测试覆盖率（Domain） | 每周 +5%，至 S6 达 70% |
+| 未关闭的 P0 Bug | = 0 |
+| 与计划的偏差 | < 20%（用 Story Point 估） |
+
+---
+
+## 6. 推荐工具链
+
+| 类别 | 工具 |
+| --- | --- |
+| IDE | Xcode 15+ / Cursor / Trae |
+| 版本控制 | Git + GitHub |
+| CI | GitHub Actions (`macos-14` runner) |
+| Issue 追踪 | GitHub Issues + Milestones + Projects (Kanban) |
+| 文档 | Markdown in-repo（DESIGN.md / PLAN.md / ADR） |
+| 通讯 | 个人：本文档 + 每周复盘 Note；2 人：Slack / 飞书 |
+| 崩溃收集 | Sparkle 附带的 Crash Report 或自建 |
+| 测试 sshd | Docker Compose (`linuxserver/openssh-server`) |
+
+---
+
+## 7. 后续版本预告（Post v1.0）
+
+对照设计文档 [M4/M5](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L516-L517)：
+
+- **v1.1**（W12-W15）：伴随 CLI `mytunnelctl`、URL Scheme 扩展、诊断视图（延迟/丢包）
+- **v2.0**（Q4）：SFTP 面板、iCloud 配置同步、Shortcuts 集成
+
+---
+
+## 附录 A · Sprint 起止时间表（基于 2026-07-29 起）
+
+| Sprint | 起始 | 结束 |
+| --- | --- | --- |
+| S0 | 07-29（周三） | 07-31（周五） |
+| S1 | 08-03 | 08-07 |
+| S2 | 08-10 | 08-21 |
+| S3 | 08-24 | 08-28 |
+| S4 | 08-31 | 09-11 |
+| S5 | 09-14 | 09-18 |
+| S6 | 09-21 | 10-02 |
+| S7 | 10-05 | 10-09 |
+| S8 | 10-12 | 10-16 |
+| GA | — | **2026-10-09 目标发布 v1.0** |
+
+> 上述日期不考虑法定假期，如遇国庆等长假需整体后移。

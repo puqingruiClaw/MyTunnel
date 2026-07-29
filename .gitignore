@@ -1,0 +1,37 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+xcuserdata/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+Packages/
+
+# Env
+.env
+.env.*
+
+# Coverage / logs
+*.log
+*.xcresult
+coverage/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+
+# Homebrew Cask staging
+dist/
+*.dmg
