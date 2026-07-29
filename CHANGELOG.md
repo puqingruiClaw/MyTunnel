@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 评估 NMSSH / SwiftSH / swift-nio-ssh / libssh2-binary 四候选，加权评分 62/59/93/106
   - 决策：采用 **libssh2 1.11.x via `DimaRU/Libssh2Prebuild` (SwiftPM binaryTarget)**
   - 关键理由：swift-nio-ssh 不支持 ssh-rsa / rsa-sha2-*；NMSSH/SwiftSH 维护停滞且面临 CocoaPods EOL (2026-12-02)
+- **Sprint S1 T1.2** 代码集成完成：libssh2 引擎 Spike
+  - 新增 `Sources/SSH/SSHEngine.swift`：抽象协议 + 共同模型（`SSHEndpoint` / `SSHCredential` / `SSHForwardSpec` / `SSHConnectionConfig` / `SSHEngineEvent` / `SSHEngineError`），为双引擎架构提供统一接口
+  - 新增 `Sources/SSH/LibSSH2Engine.swift`：桥接 `libssh2_session_init_ex` → `libssh2_session_handshake` → `libssh2_userauth_password_ex` / `libssh2_userauth_publickey_fromfile_ex` → `libssh2_channel_direct_tcpip_ex`，通过 `spikeConnect()` 一次性验收 handshake+auth+forward 打开
+  - `Sources/SSH/MyTunnelSSH.swift`（原 `SSHModulePlaceholder`）暴露 `makeLibSSH2Engine()` 工厂
+  - `Package.swift`：将 `MyTunnelSSH` 加入测试 target 依赖，允许对引擎做单元测试
+  - 新增 `Tests/MyTunnelTests/LibSSH2EngineTests.swift`：8 条静态测试（工厂、事件流、值类型不变量、错误路径）+ 1 条真连测试 `testLiveHandshakeAgainstDockerSSHD`（默认 skip，`MYTUNNEL_RUN_LIVE_SSHD=1` 触发）
+  - Verified：`swift build --disable-sandbox` ✅ / `swift test --disable-sandbox` ✅ 11/11 passed, 1 skipped
+  - Pending：装完 Docker 后 `make sshd-up && MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 完成 T1.2 运行时验证
 - **Sprint S1 T1.1** 完成：测试用 sshd 容器基础设施
   - 新增 `docker-compose.test.yml`：`linuxserver/openssh-server:9.7_p1-r4-ls171` 靶机（暴露 127.0.0.1:2222，仅公钥登录）+ `nginx:1.27-alpine` 作为 Local Forward 靶标（不暴露宿主端口，强制走隧道）
   - 新增 `Tests/Fixtures/` 静态密钥：`tester_ed25519` 客户端密钥对、`ssh_host_ed25519_key` / `ssh_host_rsa_key`（RSA 用于后续 T1.2 验证 libssh2 对 rsa-sha2-* 的支持）、预生成 `known_hosts`

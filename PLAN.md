@@ -323,6 +323,7 @@
 | # | 风险 | 概率 | 影响 | 触发 Sprint | 应对 |
 | --- | --- | --- | --- | --- | --- |
 | R1 | libssh2 编译/算法兼容问题 | 中 | 高 | S1 | 引擎 B 兜底，写入 ADR |
+| R1-b | Libssh2Prebuild 停留在 OpenSSL 1.1.1w（1.1.1 系列已 EOL 2023-09） | 中 | 中 | S1-M2 | 观察 fork / 若无 OpenSSL-3 变体则在 M2 前起 ADR-004（vendored libssh2 + OpenSSL-3） |
 | R2 | ProxyJump 多跳 libssh2 复杂度超预期 | 中 | 中 | S4 | 提前评估，超期即切换引擎 B |
 | R3 | Apple Notarization 被拒 | 低 | 高 | S7 | 在 S3 就跑一次公证冒烟；预留 1d buffer |
 | R4 | Sandbox 访问 `~/.ssh` 受限 | 中 | 中 | S5 | 用 Security-Scoped Bookmark 或先不上架 MAS |

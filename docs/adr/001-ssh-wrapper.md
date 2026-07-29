@@ -109,9 +109,20 @@
 
 | 组件 | 版本策略 |
 | --- | --- |
-| `DimaRU/Libssh2Prebuild` | `.upToNextMinor(from: "1.11.0")` |
-| libssh2 上游 | 跟随 Libssh2Prebuild 的 baseline（当前 1.11.1） |
-| OpenSSL backend | 3.5.x（由 Libssh2Prebuild 打包） |
+| `DimaRU/Libssh2Prebuild` | `.exact("1.11.0-OpenSSL-1-1-1w")` |
+| libssh2 上游 | 1.11.0（Libssh2Prebuild 1.11.0-OpenSSL-1-1-1w 的 baseline） |
+| OpenSSL backend | 1.1.1w（由 Libssh2Prebuild 打包） |
+
+> **上游事实修正（2026-07-29 于 T1.2 集成时发现）**：
+> 本文档初稿曾写"libssh2 1.11.1 + OpenSSL 3.5"，属未核实的乐观表述。
+> 实际 `DimaRU/Libssh2Prebuild` 最新 release 是 [`1.11.0-OpenSSL-1-1-1w`](https://github.com/DimaRU/Libssh2Prebuild/releases/tag/1.11.0-OpenSSL-1-1-1w)（2024-01-10），baseline 为 libssh2 1.11.0 + OpenSSL 1.1.1w。这不改变本 ADR 的**主结论**（libssh2 仍是最佳选择），但影响两条陈述并需明确后续动作：
+>
+> 1. **Terrapin (CVE-2023-48795)** — libssh2 1.11.0 **已包含**修复（[libssh2 1.11.0 release notes](https://libssh2.org/changes.html#1.11.0), 2023-05-30 发布），✅ 无风险
+> 2. **OpenSSL 1.1.1w 生命周期** — OpenSSL 1.1.1 系列已于 **2023-09-11 EOL**。1.1.1w (2023-09-11) 是最后一个 1.1.1 系列版本，之后 upstream 不再发新补丁。⚠️ 中期风险：**未来若 1.1.1 出现 CVE，Libssh2Prebuild 上游不会再更新**。缓解与后续动作：
+>    - a. 短期 (M0-M1)：直接采用当前 tag，不阻塞 Spike。
+>    - b. S1 结束前：观察 [migueldeicaza fork](https://github.com/migueldeicaza/Libssh2Prebuild) 或其它维护者是否发布 OpenSSL-3.x 变体。
+>    - c. 若上游生态在 M2 前仍无 OpenSSL-3 版本：新增 ADR-004《vendored libssh2 + OpenSSL-3 源码集成》，并触发 [§7 Rollback](#7-回滚计划--rollback) 中 Option D-2 的准备工作。
+>    - d. 已在 [PLAN.md §12](../../PLAN.md) 风险登记新增 R1-b · "OpenSSL 1.1.1 EOL"。
 
 ### 关键决定：为什么不选 swift-nio-ssh
 
@@ -123,7 +134,7 @@
 
 - ✅ 与 OpenSSH 完全互操作（算法集合基本一致），首次连接成功率高
 - ✅ 全 SwiftPM，符合 [Package.swift](../../Package.swift) 现有的依赖模型；无 CocoaPods
-- ✅ libssh2 1.11.x 已经修好 Terrapin (CVE-2023-48795)，安全基线达标
+- ✅ libssh2 1.11.0 已经修好 Terrapin (CVE-2023-48795)，安全基线达标；⚠️ OpenSSL 1.1.1 已 EOL 见上方"上游事实修正"
 - ✅ 通过 `SSHEngine` 协议隔离，后续可以并存/替换后端（引擎 B、swift-nio-ssh）
 
 ### 负面 · 需要在后续 Sprint 处理

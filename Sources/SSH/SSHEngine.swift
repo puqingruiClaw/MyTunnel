@@ -1,0 +1,144 @@
+import Foundation
+
+// MARK: - Value types
+
+/// SSH 服务端目标：主机 + 端口。
+public struct SSHEndpoint: Equatable, Hashable, Sendable {
+    public let host: String
+    public let port: UInt16
+
+    public init(host: String, port: UInt16 = 22) {
+        self.host = host
+        self.port = port
+    }
+}
+
+/// 认证凭据。S1 Spike 阶段先支持密码 + 私钥两种；MVP 起补 Keychain 引用。
+public enum SSHCredential: Sendable {
+    case password(user: String, password: String)
+    case privateKey(user: String, privateKeyPath: URL, passphrase: String?)
+}
+
+/// 转发方向 —— 与 OpenSSH -L / -R / -D 一一对应。
+public enum SSHForwardDirection: String, Sendable {
+    case local
+    case remote
+    case dynamic
+}
+
+/// 单条端口转发规则。
+///
+/// - `local`  : bind `bindHost:bindPort` on client → 出隧道到 `targetHost:targetPort`
+/// - `remote` : bind `bindHost:bindPort` on server → 回本机 `targetHost:targetPort`
+/// - `dynamic`: SOCKS5 出口，`targetHost/Port` 忽略
+public struct SSHForwardSpec: Equatable, Hashable, Sendable {
+    public let direction: SSHForwardDirection
+    public let bindHost: String
+    public let bindPort: UInt16
+    public let targetHost: String
+    public let targetPort: UInt16
+
+    public init(
+        direction: SSHForwardDirection,
+        bindHost: String,
+        bindPort: UInt16,
+        targetHost: String = "",
+        targetPort: UInt16 = 0
+    ) {
+        self.direction = direction
+        self.bindHost = bindHost
+        self.bindPort = bindPort
+        self.targetHost = targetHost
+        self.targetPort = targetPort
+    }
+}
+
+/// 单次连接的完整参数。
+public struct SSHConnectionConfig: Sendable {
+    public let endpoint: SSHEndpoint
+    public let credential: SSHCredential
+    public let forwards: [SSHForwardSpec]
+    public let connectTimeout: TimeInterval
+    public let keepAliveInterval: TimeInterval
+
+    public init(
+        endpoint: SSHEndpoint,
+        credential: SSHCredential,
+        forwards: [SSHForwardSpec] = [],
+        connectTimeout: TimeInterval = 10,
+        keepAliveInterval: TimeInterval = 30
+    ) {
+        self.endpoint = endpoint
+        self.credential = credential
+        self.forwards = forwards
+        self.connectTimeout = connectTimeout
+        self.keepAliveInterval = keepAliveInterval
+    }
+}
+
+/// 引擎向上层广播的事件（生命周期 + 数据面观测点）。
+public enum SSHEngineEvent: Sendable, Equatable {
+    case connecting(SSHEndpoint)
+    case handshakeCompleted(hostKeyFingerprintSHA256: String)
+    case authenticated(user: String)
+    case forwardEstablished(SSHForwardSpec)
+    case forwardClosed(SSHForwardSpec, reason: String?)
+    case disconnected(reason: String?)
+    case failed(SSHEngineError)
+}
+
+/// 引擎错误码 —— 从 libssh2 / 系统 ssh 的原始错误归一化到统一枚举。
+public enum SSHEngineError: Error, Equatable, Sendable {
+    case invalidEndpoint(String)
+    case connectFailed(underlying: String)
+    case handshakeFailed(underlying: String)
+    case authenticationFailed(underlying: String)
+    case hostKeyMismatch(expected: String, actual: String)
+    case forwardFailed(SSHForwardSpec, underlying: String)
+    case libraryNotAvailable(String)
+    case notImplemented(String)
+    case unexpected(String)
+}
+
+// MARK: - Protocol
+
+/// SSH 引擎抽象 —— 引擎 A（libssh2）与引擎 B（系统 ssh）都实现该协议。
+///
+/// 设计要点：
+/// - **无 UI 依赖**：本协议只吐 `SSHEngineEvent`，UI 层订阅后自行 diff。
+/// - **单连接单实例**：一条 SSH 会话对应一个 `SSHEngine` 实例；并发多条 = 多个实例。
+/// - **状态机由实现方持有**：外部只能观察事件、发起 `connect/disconnect`。
+public protocol SSHEngine: AnyObject, Sendable {
+    /// 引擎标识（用于日志与遥测），例如 "libssh2/1.11.0" 或 "system/openssh-10.0"。
+    var identifier: String { get }
+
+    /// 建立连接并按 `config.forwards` 建立所有端口转发。
+    /// - 期望语义：`try await` 返回成功即代表 handshake + auth + forwards 全部就绪。
+    /// - 失败时抛 `SSHEngineError`。
+    func connect(_ config: SSHConnectionConfig) async throws
+
+    /// 主动断开。
+    func disconnect() async
+
+    /// 事件流；主 actor / UI 应该只订阅一次。
+    var events: AsyncStream<SSHEngineEvent> { get }
+}
+
+// MARK: - Convenience
+
+extension SSHEndpoint: CustomStringConvertible {
+    public var description: String { "\(host):\(port)" }
+}
+
+extension SSHForwardSpec: CustomStringConvertible {
+    public var description: String {
+        switch direction {
+        case .local:
+            return "-L \(bindHost):\(bindPort):\(targetHost):\(targetPort)"
+        case .remote:
+            return "-R \(bindHost):\(bindPort):\(targetHost):\(targetPort)"
+        case .dynamic:
+            return "-D \(bindHost):\(bindPort)"
+        }
+    }
+}
