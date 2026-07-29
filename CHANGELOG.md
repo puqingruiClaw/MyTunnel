@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S1 T1.1 / T1.2 / T1.3 运行时验证全部通过 (2026-07-30)**
+  - T1.1：`make sshd-up && make sshd-smoke` 返回 `hello-from-mytunnel-test`；容器 host key 指纹与 [Tests/Fixtures/known_hosts](Tests/Fixtures/known_hosts) 完全一致（ED25519 `SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0`、RSA `SHA256:d/AnyyvSwAy5IxcYQCUYNOK6dGESjRSJR1tRNwtk+fg`）
+  - T1.2：`MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 26/26 passed；`testLiveHandshakeAgainstDockerSSHD` 完成 libssh2 → handshake → 公钥认证 → direct-tcpip 全链路，实测指纹与 known_hosts ED25519 条目一致
+  - T1.3：`testLiveDynamicForwardAgainstDockerSSHD` 起 SOCKS5 `-D 11080` 成功；**额外数据面验证**：`curl --socks5-hostname 127.0.0.1:11080 http://mytunnel-test-target/` 返回 `HTTP=200 size=615`（nginx 靶标不曾对宿主机暴露，证明流量真的经 SSH 隧道 direct-tcpip 转发）
+- **[Sources/SSH/LibSSH2Engine.swift](Sources/SSH/LibSSH2Engine.swift) 指纹算法修正**：改用 `libssh2_session_hostkey` 拿 SSH wire-format blob + CryptoKit `SHA256.hash`，与 OpenSSH `ssh-keygen -lf` / `known_hosts` 完全一致（旧实现基于 `libssh2_hostkey_hash` 只对内部裸 key 摘要，与 OpenSSH 不匹配）；新增 `libssh2_session_method_pref(LIBSSH2_METHOD_HOSTKEY, "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256")` 让协商优先落到 ED25519
+- **[docker-compose.test.yml](docker-compose.test.yml) 打开 TCP 转发**：linuxserver/openssh-server 镜像默认 `AllowTcpForwarding no` 会拒绝所有 `-D/-L/-R`；新增 [Tests/Fixtures/custom-cont-init.d/10-enable-forwarding.sh](Tests/Fixtures/custom-cont-init.d/10-enable-forwarding.sh) 通过 s6-overlay 在 sshd 启动前改写 `/etc/ssh/sshd_config`
+- **[Tests/MyTunnelTests/LibSSH2EngineTests.swift](Tests/MyTunnelTests/LibSSH2EngineTests.swift) 真连测试**：从密码认证改为 [Tests/Fixtures/ssh-keys/tester_ed25519](Tests/Fixtures/ssh-keys/tester_ed25519) 公钥认证以适配容器（`PASSWORD_ACCESS=false`），并断言指纹与 fixtures 完全一致；[Tests/MyTunnelTests/SystemSSHEngineTests.swift](Tests/MyTunnelTests/SystemSSHEngineTests.swift) 相对私钥路径改为绝对路径
+
 - Sprint S0 完成：初始化 SwiftPM 工程骨架
   - App / UI / Domain / SSH / Persistence / Platform / Tests 六大模块目录
   - `MyTunnelApp` 主入口 + `MenuBarExtra` 菜单栏 + `AppDelegate`

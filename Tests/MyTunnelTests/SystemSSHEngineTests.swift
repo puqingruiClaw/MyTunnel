@@ -234,7 +234,8 @@ final class SystemSSHEngineTests: XCTestCase {
             ProcessInfo.processInfo.environment["MYTUNNEL_RUN_LIVE_SSHD"] == "1",
             "requires docker-compose sshd fixture; set MYTUNNEL_RUN_LIVE_SSHD=1"
         )
-        let keyPath = URL(fileURLWithPath: "Tests/Fixtures/tester_ed25519")
+        let keyPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Tests/Fixtures/ssh-keys/tester_ed25519")
         let engine = SystemSSHEngine(options: .init(
             strictHostKeyChecking: "no",
             extraOptions: ["UserKnownHostsFile=/dev/null"]

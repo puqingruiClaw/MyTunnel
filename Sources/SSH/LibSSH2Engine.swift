@@ -1,6 +1,7 @@
 import Foundation
 import Logging
 import Darwin
+import CryptoKit
 import CSSH
 
 /// SSH 引擎 A · libssh2 Spike 实现（Sprint S1 T1.2）。
@@ -63,6 +64,13 @@ public final class LibSSH2Engine: SSHEngine, @unchecked Sendable {
             throw SSHEngineError.libraryNotAvailable("libssh2_session_init_ex returned nil")
         }
         session = sess
+
+        // 2.1) 偏好现代 host key 算法（ED25519 > ECDSA > RSA-SHA2）；
+        //      这样握手协商到的 host key 与 fixtures/known_hosts 的首选条目一致。
+        let prefs = "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256"
+        _ = prefs.withCString { cstr in
+            libssh2_session_method_pref(sess, LIBSSH2_METHOD_HOSTKEY, cstr)
+        }
 
         // 3) handshake
         let hs = libssh2_session_handshake(sess, fd)
@@ -221,12 +229,19 @@ public final class LibSSH2Engine: SSHEngine, @unchecked Sendable {
     // MARK: - Private: Utils
 
     private func hostKeyFingerprintSHA256(_ sess: OpaquePointer) -> String {
-        // libssh2_hostkey_hash 返回 32 字节裸摘要（SHA256）。
-        guard let raw = libssh2_hostkey_hash(sess, Int32(LIBSSH2_HOSTKEY_HASH_SHA256)) else {
+        // 使用 libssh2_session_hostkey 拿到 SSH 有线格式的完整 host key blob
+        // （string(algo) || string(key)），再对整个 blob 做 SHA256，才能
+        // 与 OpenSSH `ssh-keygen -lf` / known_hosts 的指纹保持一致。
+        // 注意：libssh2_hostkey_hash(SHA256) 摘要的是内部裸 key，与 OpenSSH 不一致。
+        var len: Int = 0
+        var type: Int32 = 0
+        guard let raw = libssh2_session_hostkey(sess, &len, &type), len > 0 else {
             return "unavailable"
         }
-        let bytes = UnsafeBufferPointer(start: raw, count: 32)
-        return "SHA256:" + Data(buffer: bytes).base64EncodedString().trimmingCharacters(in: ["="])
+        _ = type // 保留出参占位；后续可根据 type 输出 "SHA256:<b64> (ED25519)" 之类的附注
+        let blob = Data(bytes: raw, count: len)
+        let digest = SHA256.hash(data: blob)
+        return "SHA256:" + Data(digest).base64EncodedString().trimmingCharacters(in: ["="])
     }
 
     private func lastErrorMessage(_ sess: OpaquePointer) -> String {

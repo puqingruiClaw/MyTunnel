@@ -82,7 +82,9 @@ final class LibSSH2EngineTests: XCTestCase {
 
     // MARK: - Real sshd (skipped until Docker fixture is up)
 
-    /// 等 Docker 到位后手工去掉 skip，验证针对 `scripts/test-sshd.sh` 的靶机能 handshake 成功。
+    /// 针对 `scripts/test-sshd.sh` 的靶机验证 handshake + 公钥认证成功，
+    /// 并核对返回的指纹与 [Tests/Fixtures/known_hosts](../Fixtures/known_hosts)
+    /// 里的 ed25519 摘要一致。
     /// 触发方式：`MYTUNNEL_RUN_LIVE_SSHD=1 swift test`。
     func testLiveHandshakeAgainstDockerSSHD() async throws {
         try XCTSkipUnless(
@@ -90,12 +92,22 @@ final class LibSSH2EngineTests: XCTestCase {
             "requires docker-compose sshd fixture; set MYTUNNEL_RUN_LIVE_SSHD=1"
         )
 
+        // linuxserver/openssh-server 只允许公钥登录，因此这里用 fixtures 里
+        // 的 tester_ed25519 私钥；这条路径同时覆盖 libssh2 的
+        // libssh2_userauth_publickey_fromfile_ex 分支。
+        let keyPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Tests/Fixtures/ssh-keys/tester_ed25519")
+
         let engine = LibSSH2Engine()
         let fp = try await engine.spikeConnect(
             endpoint: SSHEndpoint(host: "127.0.0.1", port: 2222),
-            credential: .password(user: "tester", password: "tester")
+            credential: .privateKey(user: "tester", privateKeyPath: keyPath, passphrase: nil)
         )
-        XCTAssertTrue(fp.hasPrefix("SHA256:"), "fingerprint format unexpected: \(fp)")
+        XCTAssertEqual(
+            fp,
+            "SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0",
+            "fingerprint should match fixtures/known_hosts ed25519 entry"
+        )
         await engine.disconnect()
     }
 }
