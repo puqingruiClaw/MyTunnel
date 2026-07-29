@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - swift-log 依赖接入
 - 设计文档 `DESIGN.md`
 - 开发计划 `PLAN.md`
+- **Sprint S1 T1.4** 完成：ADR-001 SSH wrapper 选型
+  - 新建 `docs/adr/000-index.md` 与 `docs/adr/001-ssh-wrapper.md`
+  - 评估 NMSSH / SwiftSH / swift-nio-ssh / libssh2-binary 四候选，加权评分 62/59/93/106
+  - 决策：采用 **libssh2 1.11.x via `DimaRU/Libssh2Prebuild` (SwiftPM binaryTarget)**
+  - 关键理由：swift-nio-ssh 不支持 ssh-rsa / rsa-sha2-*；NMSSH/SwiftSH 维护停滞且面临 CocoaPods EOL (2026-12-02)
 
 ### Verified (2026-07-29)
 在本机 Xcode 26.6 (Build 17F113) / Swift 6.3.3 / arm64 macOS 26 环境下：

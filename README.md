@@ -7,12 +7,12 @@
 | 阶段 | 状态 |
 | --- | --- |
 | S0 · 环境与脚手架 | ✅ 完成 |
-| S1 · M0 技术验证 | ⏳ 未开始 |
+| S1 · M0 技术验证 | 🚧 进行中（T1.4 已完成） |
 | S2-S3 · MVP | ⏳ 未开始 |
 | S4-S5 · Beta | ⏳ 未开始 |
 | S6-S7 · v1.0 | ⏳ 未开始 |
 
-详细计划见 [PLAN.md](./PLAN.md)，设计见 [DESIGN.md](./DESIGN.md)。
+详细计划见 [PLAN.md](./PLAN.md)，设计见 [DESIGN.md](./DESIGN.md)，架构决策见 [docs/adr/](./docs/adr/000-index.md)。
 
 ## 快速开始
 
