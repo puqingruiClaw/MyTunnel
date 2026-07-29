@@ -7,7 +7,7 @@
 | 阶段 | 状态 |
 | --- | --- |
 | S0 · 环境与脚手架 | ✅ 完成 |
-| S1 · M0 技术验证 | 🚧 进行中（T1.4 已完成） |
+| S1 · M0 技术验证 | 🚧 进行中（T1.1、T1.4 已完成） |
 | S2-S3 · MVP | ⏳ 未开始 |
 | S4-S5 · Beta | ⏳ 未开始 |
 | S6-S7 · v1.0 | ⏳ 未开始 |
@@ -44,6 +44,20 @@ Xcode 会把 SwiftPM 包识别为工程，选 `MyTunnel` scheme 后 `⌘R` 即�
 ```bash
 swift test
 ```
+
+### 测试用 sshd 靶机（S1 起）
+后续 SSH Spike / 端到端测试需要一个隔离的 sshd 服务器。我们用 Docker 在本地起，**产物 App 与 Docker 无关**。
+
+前置：安装并启动 [Docker Desktop](https://www.docker.com/products/docker-desktop/)。
+
+```bash
+make sshd-up      # 启动 sshd + target-http 容器，等待 healthy
+make sshd-smoke   # ssh 冒烟：应输出 "hello-from-mytunnel-test"
+make sshd-logs    # 跟随 sshd 日志
+make sshd-down    # 停止并清理
+```
+
+底层等价命令见 [scripts/test-sshd.sh](./scripts/test-sshd.sh) 与 [docker-compose.test.yml](./docker-compose.test.yml)。测试固件（预置密钥、host key、known_hosts）在 [Tests/Fixtures/](./Tests/Fixtures/README.md)。
 
 ### Lint
 ```bash

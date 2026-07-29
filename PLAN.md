@@ -70,7 +70,7 @@
 #### Tasks
 | ID | 任务 | 估时 | 验收标准 |
 | --- | --- | --- | --- |
-| T1.1 | 编写 `docker-compose.test.yml`，起 OpenSSH 测试镜像（暴露 2222 端口，包含预置用户+key） | 0.5d | `docker compose up -d` 后 `ssh -p 2222 tester@localhost` 可连 |
+| T1.1 | 编写 `docker-compose.test.yml`，起 OpenSSH 测试镜像（暴露 2222 端口，包含预置用户+key） | 0.5d | ✅ 已完成 (2026-07-29) — 见 [docker-compose.test.yml](/Users/puqingrui/workspace/Projects/MyTunnel/docker-compose.test.yml) + [Tests/Fixtures/](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/Fixtures/README.md)；本机冒烟命令：`make sshd-up && make sshd-smoke` |
 | T1.2 | 集成 libssh2（vcpkg / xcframework / 自编译），走通 `handshake + userauth_password + channel_direct_tcpip` | 2d | Spike 目标 [LibSSH2Engine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/LibSSH2Engine.swift) 中的 `spikeConnect()` 输出 "OK" |
 | T1.3 | 实现 `SystemSSHEngine` 最小骨架：`Process` + 参数拼装 + stderr 解析 | 1d | Spike 目标 [SystemSSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/SystemSSHEngine.swift) 中的 `spikeDynamic()` 能起 SOCKS |
 | T1.4 | 决策文档 ADR-001：Swift wrapper 选型（NMSSH vs SwiftSH vs swift-nio-ssh vs libssh2 binaryTarget） | 0.5d | ✅ 已完成 (2026-07-29) — [docs/adr/001-ssh-wrapper.md](/Users/puqingrui/workspace/Projects/MyTunnel/docs/adr/001-ssh-wrapper.md)，结论：libssh2 via `DimaRU/Libssh2Prebuild` |

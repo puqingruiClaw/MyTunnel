@@ -1,0 +1,75 @@
+# MyTunnel 测试基础设施 · docker-compose
+#
+# 目标：为 Sprint S1 的 SSH Spike (T1.2 / T1.3) 与后续测试提供
+#       可复现、隔离、可一键起/停的 sshd 靶机。
+#
+# 用法：
+#   docker compose -f docker-compose.test.yml up -d          # 起服务
+#   docker compose -f docker-compose.test.yml logs -f sshd   # 看日志
+#   docker compose -f docker-compose.test.yml down -v        # 停服务并清数据卷
+#
+# 连接验证：
+#   ssh -p 2222 -i Tests/Fixtures/ssh-keys/tester_ed25519 \
+#       -o UserKnownHostsFile=Tests/Fixtures/known_hosts \
+#       tester@127.0.0.1 echo ok
+#
+# 组件说明：
+#   - sshd          : 提供 SSH 服务，暴露宿主机 2222；仅公钥登录（禁用密码）
+#   - target-http   : nginx，仅暴露在 compose 内部网络的 80 端口，用于验证
+#                     Local Forward（-L 8080:target-http:80）与 SOCKS 代理
+#
+# 网络：mytunnel_test（自建 bridge），target-http **不**对外暴露端口，
+#      只能从 sshd 内部访问，确保测试真的走了 SSH 隧道而非本机直连。
+
+name: mytunnel-test
+
+services:
+  sshd:
+    image: linuxserver/openssh-server:9.7_p1-r4-ls171
+    container_name: mytunnel-test-sshd
+    hostname: mytunnel-sshd
+    restart: "no"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - USER_NAME=tester
+      - PUBLIC_KEY_FILE=/config/authorized_keys/tester.pub
+      - PASSWORD_ACCESS=false
+      - SUDO_ACCESS=false
+      - LOG_STDOUT=true
+    ports:
+      - "127.0.0.1:2222:2222"
+    volumes:
+      # 预置公钥：容器启动脚本会把 /config/authorized_keys/tester.pub
+      # 塞进 tester 用户的 ~/.ssh/authorized_keys
+      - ./Tests/Fixtures/ssh-keys/tester_ed25519.pub:/config/authorized_keys/tester.pub:ro
+      # 固定 host key，避免每次重建容器都要清 known_hosts
+      - ./Tests/Fixtures/sshd-host-keys:/config/ssh_host_keys:ro
+    healthcheck:
+      test: ["CMD", "sh", "-c", "nc -z localhost 2222 || exit 1"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+      start_period: 5s
+    networks:
+      - mytunnel_test
+
+  target-http:
+    image: nginx:1.27-alpine
+    container_name: mytunnel-test-target
+    hostname: target-http
+    restart: "no"
+    # 故意不 expose 到宿主机，只能通过 sshd 隧道访问
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost/"]
+      interval: 3s
+      timeout: 2s
+      retries: 5
+    networks:
+      - mytunnel_test
+
+networks:
+  mytunnel_test:
+    driver: bridge
+    name: mytunnel_test
