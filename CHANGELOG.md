@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 评估 NMSSH / SwiftSH / swift-nio-ssh / libssh2-binary 四候选，加权评分 62/59/93/106
   - 决策：采用 **libssh2 1.11.x via `DimaRU/Libssh2Prebuild` (SwiftPM binaryTarget)**
   - 关键理由：swift-nio-ssh 不支持 ssh-rsa / rsa-sha2-*；NMSSH/SwiftSH 维护停滞且面临 CocoaPods EOL (2026-12-02)
+- **Sprint S1 T1.3** 代码集成完成：系统 `/usr/bin/ssh` 引擎 Spike
+  - 新增 `Sources/SSH/SystemSSHEngine.swift`：`SSHEngine` 协议实现，用 `Process` 拉起 `/usr/bin/ssh`，`-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new` 作为默认安全底座；`spikeDynamic()` 用于 T1.3 SOCKS 验收
+  - 拆分**纯函数**便于单测：`SystemSSHEngine.buildArguments(config:options:)` 生成 argv，`SystemSSHEngine.parseStderrLine(_:pendingForwards:)` 将 OpenSSH stderr 常见提示（`Authenticated to` / `Warning: Permanently added` / `Permission denied` / `Host key verification failed` / `Connection refused` / `bind: Address already in use` 等）映射为 `SSHEngineEvent`
+  - `SSHEngineError` 新增 `.processFailed(exitCode:tail:)`，用于捕获子进程早失败
+  - `MyTunnelSSH` 工厂新增 `makeSystemSSHEngine(options:)`；`Options` 支持自定义 `sshBinaryURL` / `strictHostKeyChecking` / `extraOptions`
+  - 新增 `Tests/MyTunnelTests/SystemSSHEngineTests.swift`：13 条纯函数/负面路径测试（参数拼装 4、stderr 解析 7、password 拒绝 1、`/usr/bin/ssh` fail-fast 1）+ 1 条 `MYTUNNEL_RUN_LIVE_SSHD=1` 门控的真连 SOCKS 测试
+  - Verified：`swift build --disable-sandbox` ✅ / `swift test --disable-sandbox` ✅ 24/26 passed, 2 skipped（含真跑 `/usr/bin/ssh` 打向保留端口 1 在 54ms 内被判定为 `.processFailed`）
+  - Pending：装完 Docker 后 `make sshd-up && MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 完成 T1.3 SOCKS 运行时验证
 - **Sprint S1 T1.2** 代码集成完成：libssh2 引擎 Spike
   - 新增 `Sources/SSH/SSHEngine.swift`：抽象协议 + 共同模型（`SSHEndpoint` / `SSHCredential` / `SSHForwardSpec` / `SSHConnectionConfig` / `SSHEngineEvent` / `SSHEngineError`），为双引擎架构提供统一接口
   - 新增 `Sources/SSH/LibSSH2Engine.swift`：桥接 `libssh2_session_init_ex` → `libssh2_session_handshake` → `libssh2_userauth_password_ex` / `libssh2_userauth_publickey_fromfile_ex` → `libssh2_channel_direct_tcpip_ex`，通过 `spikeConnect()` 一次性验收 handshake+auth+forward 打开

@@ -97,6 +97,8 @@ public enum SSHEngineError: Error, Equatable, Sendable {
     case forwardFailed(SSHForwardSpec, underlying: String)
     case libraryNotAvailable(String)
     case notImplemented(String)
+    /// 引擎 B 专用：`/usr/bin/ssh` 进程异常退出（非 0）或提前终止。
+    case processFailed(exitCode: Int32, tail: String)
     case unexpected(String)
 }
 
