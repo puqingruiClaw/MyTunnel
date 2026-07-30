@@ -143,11 +143,13 @@ public actor ConnectionSupervisor {
         // 先把 waker 唤醒（若在 backoff 里）—— 让主循环走到 cancel 检查点
         wakeBackoff()
         runTask?.cancel()
-        // 等主循环退出。runTask 里的 defer 会清 engine / forwarder。
+        // 等主循环退出。runTask 里 runOnce 的 do/catch 会 await cleanupEngine，
+        // 因此 await runTask.value 返回时，前一次尝试的引擎必已完成 disconnect。
         _ = await runTask?.value
         runTask = nil
 
-        // 兜底清 engine（正常路径已经在 runOnce 的 defer 里清了）
+        // 防御性兜底：正常路径下 runOnce 已经清完 engine（置 nil）；
+        // 保留此分支以防将来重构漏清引擎。
         if let e = engine {
             await e.disconnect()
             engine = nil
@@ -250,6 +252,10 @@ public actor ConnectionSupervisor {
     }
 
     /// 单次连接尝试。抛错交给 runLoop 处理策略。
+    ///
+    /// **清理契约**：无论 connect / awaitEngineTermination 走哪条分支，
+    /// 本函数返回前必定完成引擎 disconnect —— 这样 `stop()` 的 `await runTask?.value`
+    /// 一旦返回，就保证不会有孤儿引擎在后台跑（对齐 T2.5 connect-after-disconnect 强拒绝的语义）。
     private func runOnce() async throws {
         let previous = state
         transition(to: .connecting, from: previous)
@@ -277,28 +283,39 @@ public actor ConnectionSupervisor {
             }
         }
 
-        // 5) connect
-        defer {
-            // 无论成功失败，本次 runOnce 结束时都要放开引擎
-            engineEventForwarder?.cancel()
-            engineEventForwarder = nil
-            Task { [engine = self.engine] in
-                await engine?.disconnect()
-            }
-            engine = nil
+        // 5) 连接 + 监听生命周期；不管抛不抛错，最终都要 await 引擎 disconnect。
+        //    不能用 `defer` —— defer 内无法 await，之前用 detached Task 做 disconnect
+        //    会绕过 runTask 的 await 屏障，让 stop() 提前返回而引擎仍在异步 tear down。
+        do {
+            try await e.connect(config)
+
+            // 6) 连接成功 → .connected
+            let preConnected = state
+            transition(to: .connected, from: preConnected)
+            attemptCount = 0  // 成功后重置尝试计数，为下次断线重连做准备
+
+            // 7) 停在这里监听引擎生命周期 —— 等引擎的 disconnected 事件或 cancel
+            try await awaitEngineTermination()
+        } catch {
+            await cleanupEngine(e)
+            throw error
         }
 
-        try await e.connect(config)
+        await cleanupEngine(e)
+    }
 
-        // 6) 连接成功 → .connected
-        let preConnected = state
-        transition(to: .connected, from: preConnected)
-        attemptCount = 0  // 成功后重置尝试计数，为下次断线重连做准备
-
-        // 7) 停在这里监听引擎生命周期 —— 等引擎的 disconnected 事件或 cancel
-        //    通过监听 stream（同一个 stream 已经在 forwarder 里 iterate；这里用一个新的 wait 逻辑）
-        //    简化设计：直接 sleep 到被 cancel 或 forwarder 检测到 disconnected 后回调
-        try await awaitEngineTermination()
+    /// 同步清理引擎与事件转发器 —— runOnce 主体在成功/失败两条路径末尾都会调用。
+    /// **不吞异常**：disconnect 本身不 throws（`any SSHEngine` 协议约束），
+    /// 内部实现若失败会通过 engine.events 广播 `.failed`，与本函数职责分离。
+    private func cleanupEngine(_ e: any SSHEngine) async {
+        engineEventForwarder?.cancel()
+        engineEventForwarder = nil
+        await e.disconnect()
+        // 仅当仍指向同一实例时才置 nil —— 极端并发下（理论上被 actor 隔离，实际很难触发）
+        // 避免误清后来 runOnce 已经装填的新引擎引用。
+        if engine === e {
+            engine = nil
+        }
     }
 
     // MARK: - Engine event bridge

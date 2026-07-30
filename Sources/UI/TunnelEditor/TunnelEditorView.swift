@@ -12,12 +12,17 @@ import MyTunnelDomain
 /// - 隧道方向锁死 `.local`；Remote / Dynamic 面板留给后续 sprint；
 /// - 单条转发（99% 场景足够，多条批量编辑走 T3.x）。
 public struct TunnelEditorView: View {
-    @ObservedObject var viewModel: TunnelEditorViewModel
+    /// 用 `@StateObject` 而非 `@ObservedObject`：sheet 期间父视图 body 可能因搜索/lastError 变化而多次重求值，
+    /// `@ObservedObject` 不持有生命周期，会让每次重建都装填一个新 vm 并把用户已输入的 draft 抹掉。
+    /// `@StateObject` 保证 SwiftUI 只在视图首次装配时构造一次，后续重求值复用同一实例。
+    @StateObject var viewModel: TunnelEditorViewModel
     /// Cancel / Save 完成后被父视图用来关闭 sheet。
     var onDismiss: () -> Void
 
-    public init(viewModel: TunnelEditorViewModel, onDismiss: @escaping () -> Void) {
-        self.viewModel = viewModel
+    public init(viewModel: @autoclosure @escaping () -> TunnelEditorViewModel, onDismiss: @escaping () -> Void) {
+        // `@autoclosure` + `StateObject(wrappedValue:)`：把构造推迟到 SwiftUI 首次装配时执行，
+        // 避免 `@ViewBuilder` 中 `let vm = ...()` 每次 body 求值都新建实例的问题。
+        self._viewModel = StateObject(wrappedValue: viewModel())
         self.onDismiss = onDismiss
     }
 

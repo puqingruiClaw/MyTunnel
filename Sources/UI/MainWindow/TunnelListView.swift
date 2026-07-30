@@ -119,21 +119,13 @@ public struct TunnelListView: View {
     @ViewBuilder
     private func editorSheet(for target: EditorTarget) -> some View {
         if let backend = editorBackendProvider() {
-            let vm: TunnelEditorViewModel = {
-                switch target {
-                case .new:
-                    return TunnelEditorViewModel(backend: backend, editingID: nil)
-                case .edit(let id):
-                    return TunnelEditorViewModel(backend: backend, editingID: id)
-                }
-            }()
-            TunnelEditorView(viewModel: vm) {
+            // vm 通过 @autoclosure 传入 TunnelEditorView 内部的 @StateObject，
+            // 只有 SwiftUI 首次装配 sheet 时才会真正构造，避免父视图 body 重建时 vm 被重置、用户输入丢失。
+            // onSaved 在构造闭包内直接挂上，也随首次构造一次性生效；不再依赖易失的 .onAppear 赋值。
+            TunnelEditorView(
+                viewModel: makeEditorViewModel(target: target, backend: backend)
+            ) {
                 editorTarget = nil
-            }
-            .onAppear {
-                vm.onSaved = { [weak vm = viewModel] _ in
-                    Task { await vm?.reloadFromStore() }
-                }
             }
         } else {
             // 极端场景：sheet 打开瞬间 backend 变 nil（几乎不会发生）
@@ -144,6 +136,25 @@ public struct TunnelListView: View {
             }
             .padding()
         }
+    }
+
+    /// 构造并配置一个 [TunnelEditorViewModel](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorViewModel.swift)。
+    /// 独立成函数是为了让 [editorSheet(for:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListView.swift) 的 @ViewBuilder 保持整洁；
+    /// 该函数返回值本身也会被 `@autoclosure` 惰性求值 —— 只在 sheet 首次装配时执行。
+    private func makeEditorViewModel(
+        target: EditorTarget,
+        backend: TunnelEditorBackend
+    ) -> TunnelEditorViewModel {
+        let editingID: UUID?
+        switch target {
+        case .new: editingID = nil
+        case .edit(let id): editingID = id
+        }
+        let vm = TunnelEditorViewModel(backend: backend, editingID: editingID)
+        vm.onSaved = { [weak listVM = viewModel] _ in
+            Task { await listVM?.reloadFromStore() }
+        }
+        return vm
     }
 }
 
