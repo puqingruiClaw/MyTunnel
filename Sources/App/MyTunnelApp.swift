@@ -19,7 +19,7 @@ struct MyTunnelApp: App {
 
     var body: some Scene {
         WindowGroup("MyTunnel") {
-            MainWindowView()
+            MainWindowView(editorBackendProvider: { [appState] in appState.editorBackend })
                 .environmentObject(appState)
                 .environmentObject(appState.viewModel)
                 .frame(minWidth: 820, minHeight: 520)

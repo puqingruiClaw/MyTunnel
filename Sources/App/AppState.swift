@@ -23,6 +23,9 @@ public final class AppState: ObservableObject {
     /// 供 SwiftUI 视图订阅的 view model；bootstrap 完成前是 stub（空 backend）。
     @Published public private(set) var viewModel: TunnelListViewModel
 
+    /// 编辑器后端；bootstrap 完成前为 nil，UI 层用 `guard let` 决定是否允许 New/Edit。
+    @Published public private(set) var editorBackend: TunnelEditorBackend?
+
     /// 装配失败时的错误消息，UI 层可以展示。
     @Published public private(set) var initError: String?
 
@@ -77,6 +80,7 @@ public final class AppState: ObservableObject {
             )
             let backend = TunnelManagerBackend(manager: manager, store: store)
             self.viewModel = TunnelListViewModel(backend: backend)
+            self.editorBackend = TunnelEditorStoreBackend(store: store)
             await viewModel.bootstrap()
             self.manager = manager
             self.stopHook = { await manager.stopAll() }

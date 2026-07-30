@@ -403,6 +403,40 @@ final class ConnectionSupervisorTests: XCTestCase {
         let s = await sup.state
         XCTAssertTrue(s.label.hasPrefix("failed"), "hostname 空应立即 giveUp（.unexpected 配置错误）→ \(s.label)")
     }
+
+    // MARK: - 11) retryNow() 在 .connected / .connecting 期间是 no-op
+
+    /// **为什么值得测**：`retryNow()` 是 UI 电源按钮在 `.failed` 状态下的"复活"入口；
+    /// 但当用户在其它状态误触发时（比如快速连点 UI），实现必须**无副作用地忽略** —— 而不是崩、不是重置。
+    /// 见 [ConnectionSupervisor.retryNow](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/ConnectionSupervisor.swift) 的 `.disconnected/.connecting/.connected` 分支：logger.debug + return。
+    func testRetryNowIgnoredWhenConnected() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let tunnelID = try await seedRunnableTunnel(store: store)
+        let cred = makeService(store: store)
+
+        let engine = MockSSHEngine(scenario: .successStayConnected)
+        let sup = ConnectionSupervisor(
+            tunnelID: tunnelID,
+            credentialService: cred,
+            store: store,
+            engineFactory: { engine },
+            policy: FastPolicy()
+        )
+
+        await sup.start()
+        _ = await collectEvents(sup) { events in
+            events.contains { if case .stateChanged(_, .connected) = $0 { return true }; return false }
+        }
+
+        // 从 .connected 触发 retryNow —— 应无状态变化
+        await sup.retryNow()
+        try await Task.sleep(nanoseconds: 100_000_000) // 100ms 观察窗口
+        let stateAfter = await sup.state
+        XCTAssertEqual(stateAfter.label, "connected",
+                       "retryNow 在 .connected 下应为 no-op，实际 = \(stateAfter.label)")
+
+        await sup.stop()
+    }
 }
 
 // MARK: - EventCollector

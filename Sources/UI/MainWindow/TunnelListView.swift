@@ -7,14 +7,23 @@ import MyTunnelDomain
 /// `● Prod MySQL      Local   127.0.0.1:3307`
 ///
 /// **本 sprint 交互**：
-/// - 顶栏：标题 + 搜索框 + "New" 按钮（disabled，T2.9 编辑器接入）；
-/// - 行：状态灯 · 名称 · kind + 绑定摘要 · 电源按钮；
+/// - 顶栏：标题 + 搜索框 + "New" 按钮（挂 [TunnelEditorView](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorView.swift) sheet）；
+/// - 行：状态灯 · 名称 · kind + 绑定摘要 · 电源按钮；contextMenu 提供 Edit / Delete；
 /// - 选中：单击行 `viewModel.selection = id`，右侧 Detail 面板同步；
 /// - 电源按钮：调用 `viewModel.toggle(tunnelID:)`，语义见 [TunnelListViewModel.toggle](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListViewModel.swift)。
 public struct TunnelListView: View {
     @EnvironmentObject private var viewModel: TunnelListViewModel
+    /// 编辑器后端由 [AppState](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppState.swift) 装配；bootstrap 完成前是 nil，届时禁用 New/Edit。
+    ///
+    /// 用可选闭包解耦：view 层不直接引用 `AppState`，测试可以只注入这个闭包。
+    var editorBackendProvider: () -> TunnelEditorBackend?
 
-    public init() {}
+    /// 打开中的编辑器上下文：`.new` 或 `.edit(id)`；`nil` = 未打开。
+    @State private var editorTarget: EditorTarget?
+
+    public init(editorBackendProvider: @escaping () -> TunnelEditorBackend? = { nil }) {
+        self.editorBackendProvider = editorBackendProvider
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -28,6 +37,10 @@ public struct TunnelListView: View {
                     ForEach(viewModel.filteredItems) { item in
                         TunnelRow(item: item)
                             .tag(item.id)
+                            .contextMenu {
+                                Button("Edit…") { editorTarget = .edit(item.id) }
+                                    .disabled(editorBackendProvider() == nil)
+                            }
                     }
                 }
                 .listStyle(.inset)
@@ -39,6 +52,9 @@ public struct TunnelListView: View {
         }
         .frame(minWidth: 360)
         .task { await viewModel.bootstrap() }
+        .sheet(item: $editorTarget) { target in
+            editorSheet(for: target)
+        }
     }
 
     private var header: some View {
@@ -53,13 +69,15 @@ public struct TunnelListView: View {
             Spacer()
 
             Button {
-                // T2.9：打开编辑器 sheet
+                editorTarget = .new
             } label: {
                 Label("New", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(true)
-            .help("Tunnel editor coming in T2.9")
+            .disabled(editorBackendProvider() == nil)
+            .help(editorBackendProvider() == nil
+                  ? "等待应用装配完成…"
+                  : "创建新隧道")
         }
         .padding()
     }
@@ -74,7 +92,7 @@ public struct TunnelListView: View {
                 .font(.headline)
                 .foregroundStyle(.secondary)
             if viewModel.items.isEmpty {
-                Text("Click + New to create your first tunnel (available in T2.9)")
+                Text("点击 + New 创建你的第一个隧道")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -94,6 +112,56 @@ public struct TunnelListView: View {
         }
         .padding(8)
         .background(.quaternary)
+    }
+
+    // MARK: - Editor sheet
+
+    @ViewBuilder
+    private func editorSheet(for target: EditorTarget) -> some View {
+        if let backend = editorBackendProvider() {
+            let vm: TunnelEditorViewModel = {
+                switch target {
+                case .new:
+                    return TunnelEditorViewModel(backend: backend, editingID: nil)
+                case .edit(let id):
+                    return TunnelEditorViewModel(backend: backend, editingID: id)
+                }
+            }()
+            TunnelEditorView(viewModel: vm) {
+                editorTarget = nil
+            }
+            .onAppear {
+                vm.onSaved = { [weak vm = viewModel] _ in
+                    Task { await vm?.reloadFromStore() }
+                }
+            }
+        } else {
+            // 极端场景：sheet 打开瞬间 backend 变 nil（几乎不会发生）
+            VStack {
+                Text("编辑器不可用")
+                    .font(.headline)
+                Button("关闭") { editorTarget = nil }
+            }
+            .padding()
+        }
+    }
+}
+
+// MARK: - EditorTarget
+
+/// TunnelListView 内部使用的 sheet 上下文。
+///
+/// **为什么单独枚举**：SwiftUI `sheet(item:)` 需要 `Identifiable`；
+/// 用 UUID 直接绑会与"新建"语义冲突（新建没有 UUID），枚举各分支各自 ID 更干净。
+enum EditorTarget: Identifiable, Hashable {
+    case new
+    case edit(UUID)
+
+    var id: String {
+        switch self {
+        case .new: return "new"
+        case .edit(let id): return "edit-\(id.uuidString)"
+        }
     }
 }
 

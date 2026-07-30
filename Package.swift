@@ -32,7 +32,7 @@ let package = Package(
         ),
         .target(
             name: "MyTunnelUI",
-            dependencies: ["MyTunnelDomain"],
+            dependencies: ["MyTunnelDomain", "MyTunnelPlatform"],
             path: "Sources/UI"
         ),
         .target(
