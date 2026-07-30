@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.7 完成 (2026-07-30)**：`TunnelManager` 单例聚合器 + 全局事件广播 + `TunnelsSnapshot` 聚合视图落地，`swift test --disable-sandbox` **100/100 passed, 3 skipped**（新增 9 条 `TunnelManagerTests` 全绿；`GetDiagnostics` 0 err）
+  - [Sources/Domain/TunnelManager.swift](Sources/Domain/TunnelManager.swift)：`public actor TunnelManager` —— 严格对应 [DESIGN §4.3](DESIGN.md#L222-L227) 描述的"持有所有 `ConnectionSupervisor`、批量启停、事件汇总"三职责。为什么是 actor 而非 `@MainActor` 或普通 class：(1) `supervisors: [UUID: ConnectionSupervisor]` 是可变字典，多个 UI 按钮并发点击"启动 A / 停止 B"或 `reload()` 与 `start(id)` 交错时必须串行化；(2) 每个 supervisor 的 forwarder Task 只能在 actor 上下文注册/取消，避免生命周期泄漏；(3) 与下游 `ConnectionSupervisor` / `SwiftDataStore` / `CredentialService` 都是 actor 保持同构，跨层 `await` 语义清晰
+  - **聚合快照双层建模**：[TunnelSnapshot](Sources/Domain/TunnelManager.swift)（`tunnelID + state`）+ [TunnelsSnapshot](Sources/Domain/TunnelManager.swift)（含 `snapshots + generatedAt`，派生 `activeCount / failedCount`）。为什么把快照单独建模而不是让 UI 直接订阅 `SupervisorEvent`：(1) UI 层"侧边栏活动数/失败数徽章"这种聚合视图，按事件增量维护 state 比 pull 全量快照更容易出 bug；(2) `Sendable + Equatable` 让 `@MainActor` view model 可以直接 diff 决定是否刷新；(3) `generatedAt` 时间戳便于遥测/日志"这个快照什么时候生成的"
+  - **全局事件流** [TunnelManagerEvent](Sources/Domain/TunnelManager.swift)：`.tunnelEvent(tunnelID, SupervisorEvent) / .tunnelRegistered / .tunnelRemoved`。为什么在 `SupervisorEvent` 外再套一层：(1) 单条 supervisor 视角不知道自己属于哪条 tunnel —— manager 层必须**附加 tunnelID**，否则 UI 要维护 N 个订阅；(2) `.tunnelRegistered / .tunnelRemoved` 让 UI 感知 CRUD（reload 后新增或减少的隧道），比 UI 主动 poll `registeredTunnelIDs()` 更响应；(3) 保留 `.tunnelEvent` 透传 supervisor 全量事件，诊断/遥测层不丢信息
+  - **API 分层**：`reload()` = store 全量对齐（新增注册 + 已删除移除 + **保留活跃 supervisor**，重要！UI 里 tunnel 名字改了不该断连接） / `register(tunnelID)` = 显式懒注册（测试或热添加）/ `start(tunnelID)` = 懒创建 supervisor + start（未在 store 抛 `.tunnelNotFound`）/ `stop(tunnelID)` = 保留 supervisor 实例（不从字典删除，UI 一直能读 `.disconnected` 状态）/ `retryNow(tunnelID)` / `stopAll()` = 用 `withTaskGroup` **并发** stop 所有 supervisor（退出应用时不逐条等 backoff cancel 造成 N 倍等待）/ `snapshot(tunnelID)` / `snapshotAll()`（按 UUID 排序保证输出稳定）
+  - **依赖注入设计**：`store / credentialService / engineFactory / policyFactory / hostKeyPolicy` 全部可注入。**`policyFactory` 是 `@Sendable () -> ReconnectPolicy` 而非单实例**是关键选择 —— 每个 supervisor 拿自己的策略实例，避免"如果 policy 内部有状态（例如自定义 policy 计数器）多条隧道共享导致污染"。默认 `{ ExponentialBackoffPolicy() }` 保持零配置可用
+  - **归一化错误** [TunnelManagerError](Sources/Domain/TunnelManager.swift)：`.tunnelNotFound(UUID) / .storeUnavailable(underlying:)`，与 SwiftDataStore 的 `.notFound` 通过 `catch StoreError.notFound` 直接映射；不 leak SwiftData 底层错误类型给 UI 层
+  - **forwarder 生命周期**：每个 supervisor 起一个 `Task { for await ev in sup.events { await self?.forward(...) } }`，key 与 `supervisors` 字典同步；`stopSupervisorAndForget(id:)` 保证 stop → cancel forwarder → 从两个字典删除是原子的（都在 actor 内），杜绝"字典里没了 supervisor 但 forwarder Task 还在跑"的泄漏。`deinit` 只做同步能做的（cancel 所有 forwarder + finish stream），async 清理由调用方 `stopAll()` 负责 —— 与 [T2.6 ConnectionSupervisor.deinit](Sources/Domain/Supervisor/ConnectionSupervisor.swift) 同款思路（deinit 里发 async Task 是反模式）
+  - 9 条 [TunnelManagerTests](Tests/MyTunnelTests/TunnelManagerTests.swift) 全绿：
+    - `testReloadRegistersAllTunnels`：空 manager + 2 条 tunnel 的 store → reload 后 `registeredTunnelIDs()` 包含两者
+    - `testStartLazilyCreatesSupervisorAndReachesConnected`：跳过 reload 直接 start —— 懒创建路径 + `.connected` snapshot
+    - `testSnapshotAllAggregates`：2 条隧道只启动 1 条 → `activeCount=1 / failedCount=0` + 输出按 UUID 排序
+    - `testEventBroadcastAttachesTunnelID`：从 manager.events 收到 `.tunnelEvent(id, .stateChanged(_, .connected))` 且 tunnelID 匹配
+    - `testStartIsIdempotent`：同一 id 3 次 `start()` 只注册一次
+    - `testStopAllReachesAllDisconnected`：2 条 connected → stopAll → 两个 snapshot 都是 `.disconnected`
+    - `testReloadRemovesDeletedTunnels`：reload → deleteTunnel → reload → 收 `.tunnelRemoved` 事件 + `registeredTunnelIDs()` 空
+    - `testStartUnknownTunnelThrows`：随机 UUID → 抛 `.tunnelNotFound`
+    - `testRetryNowRevivesFromFailed`：`.failThenSuccess` 场景 + `autoReconnect=false` → 首失败 `.failed` → `retryNow()` 走到 `.connected`
+  - **测试关键设计** —— `ManagerMockEngine`（与 `MockSSHEngine` 独立以避免跨文件符号冲突）**`.failThenSuccess` 用 static counter 跨实例计数** —— 因为 manager 里 `engineFactory` 每次新建实例，如果 counter 是实例属性，第二个实例总是"第一次"。这个坑很典型：**测试 mock 的行为语义必须匹配生产代码调用模式**（生产是"每次尝试新建 engine"），否则测试信号会误导
+  - [PLAN.md](PLAN.md) T2.7 → ✅
+
+### Notes (T2.7)
+- **Sprint S2 目前 7/10 完成**（T2.1 / T2.2 / T2.3 / T2.4 / T2.5 / T2.6 / T2.7）。下一步 **T2.8 主窗口 SwiftUI：三栏布局**（对照 [DESIGN UI 草图](DESIGN.md#L379-L394)） —— 把 T2.7 的 `TunnelManager.events` + `snapshotAll()` 接到 SwiftUI 侧边栏 + 主列表 + 详情面板
+- **明确不做的三件事**（防止 T2.7 无边界膨胀）：(1) 主窗口 UI 绑定 → **T2.8**；(2) MenuBarExtra 状态灯汇总 → **T4.4**（真正的 menu bar 集成需要 activityCount 之外的更多聚合，暂放；本次只提供数据源）；(3) `TunnelManagerSingleton` 应用级注入 → **T2.8 AppState** 里做（Manager 本身不做 `.shared` 单例 —— 让 `AppState` 拥有实例更便于测试替换）
+- **为什么 `stop(tunnelID)` 保留 supervisor 实例而 `reload()` 移除会 stop+forget**：这是"用户意图" vs "数据源意图"的分层。用户 stop 只是"暂时不跑"—— UI 侧边栏依然需要显示这条隧道（`.disconnected` 状态）；reload 检测到 store 删除是"数据源说没这条了"—— UI 不该再看到它。这个分层让 UI 逻辑不用自己判断"这条 tunnel 应该保留 UI 位置吗"
+- **`stopAll()` 用 `withTaskGroup` 并发 stop 的性能收益**：假设 N=10 条隧道，每条 stop 内部要 wake backoff + cancel + await runTask.value，串行的话最坏 N * (backoff cancel latency)；并发的话 max(single_latency)。macOS 应用退出流程 SLA 通常是 3-5s，串行 10 条真容易踩雷
+- **`policyFactory` 而非 `policy: ReconnectPolicy` 的更深层原因**：Swift `Sendable` 检查下 `ReconnectPolicy` 是 protocol existential (`any Sendable`)，跨 actor 传递需要每次拷贝语义 —— 但**闭包捕获**天然复合 Sendable，"每次调用产生新实例"是最干净的语义。这也让未来支持"per-tunnel 策略"（比如用户配置了 `maxRetries=3` 而全局是 60）变得平凡：只需扩展 factory 签名接受 `Tunnel` 参数
+
 - **Sprint S2 T2.6 完成 (2026-07-30)**：`ConnectionSupervisor` 状态机 + 自动重连 + SupervisorEvent 广播落地，`swift test --disable-sandbox` **91/91 passed, 3 skipped**（新增 10 条 `ConnectionSupervisorTests` 全绿；`GetDiagnostics` 0 err）
   - [Sources/Domain/Supervisor/TunnelRuntimeState.swift](Sources/Domain/Supervisor/TunnelRuntimeState.swift)：**5 态状态机**严格 1:1 对应 [DESIGN §4.4 状态机图](DESIGN.md#L230-L248)。为什么 5 态而非 4 态：DESIGN 原图里 `Idle → Connecting → Connected → Reconnecting/Failed` 已经收敛过，我们把 `Idle` 精确命名为 `.disconnected`（与 `SSHEngineEvent.disconnected` 对齐），去掉"是否运行过"的隐式区别。`.reconnecting(attempt, nextAttemptAt, lastError)` 携带 UI 显示倒计时需要的全部信息；`.failed(error, attempts)` 携带累计尝试次数以供遥测。全部 `Equatable + Sendable`，便于单测断言状态迁移序列
   - [SupervisorEvent](Sources/Domain/Supervisor/TunnelRuntimeState.swift)：**双层事件设计** `.stateChanged / .engineEvent / .reconnectScheduled / .gaveUp`。为什么不直接暴露 `SSHEngineEvent`：`SSHEngineEvent` 只描述"这一次尝试内部发生了什么"；`SupervisorEvent` 描述"这条隧道整体经历了什么"（含跨尝试的重连、退避、最终 give up）。UI 只订 `.stateChanged`，诊断/遥测层能拿到 `.engineEvent` 全量透传
