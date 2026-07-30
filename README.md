@@ -17,7 +17,7 @@
 ## 快速开始
 
 ### 环境要求
-- macOS 13 Ventura 及以上
+- macOS 14 Sonoma 及以上
 - **Xcode 15+**（必需 — 提供 XCTest 与 App Bundling；Command Line Tools 只能编译库，不能跑测试和 App）
 - Swift 5.9+
 

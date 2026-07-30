@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.1 完成 (2026-07-30)**：SwiftData 实体层落地，`swift test --disable-sandbox` 38/38 passed（2 skipped）
+  - [Sources/Domain/Models/Tunnel.swift](Sources/Domain/Models/Tunnel.swift)：`@Model Tunnel`，字段与 [DESIGN §5.1](DESIGN.md) 一一对应；`kindRaw: String` + `kind: TunnelKind` 计算属性防 `RawRepresentable` 迁移坑；`bindingsData: Data` + `bindings: [ForwardBinding]` 计算属性（写路径自动刷 `updatedAt`）
+  - [Sources/Domain/Models/HostAlias.swift](Sources/Domain/Models/HostAlias.swift) / [Tag.swift](Sources/Domain/Models/Tag.swift)：`@Model` 独立实体，配 `@Relationship(inverse:)` 反向 —— `HostAlias.tunnelsUsingAsHost` / `tunnelsUsingAsJump` / `Tag.tunnels`；删除规则统一 `.nullify`
+  - [Sources/Domain/Models/TunnelValueTypes.swift](Sources/Domain/Models/TunnelValueTypes.swift)：`ForwardBinding` (Codable + Identifiable) + `TunnelKind` / `HostKeyPolicy` / `AuthMethod` 值枚举；`ForwardBindingCodec` 独立函数式编解码器 —— 空数组编码为 `[]`、损坏数据降级为空数组不 crash
+  - [Sources/Domain/Models/TunnelSchema.swift](Sources/Domain/Models/TunnelSchema.swift)：`TunnelSchema.makeSchema()` 聚合三个 `@Model`，供 T2.2 `SwiftDataStore` 与测试双端一致引用
+  - [Tests/MyTunnelTests/TunnelModelTests.swift](Tests/MyTunnelTests/TunnelModelTests.swift)：9 条测试覆盖 codec 往返 / 空数据 / 脏数据降级 / 插入-查询 / `updatedAt` 联动 / `@Attribute(.unique)` 唯一约束 / 反向关系自动填充 / `.nullify` 删除 / `jumpChain` 集合语义
+  - **已知遗留**：`jumpChain: [HostAlias]` 顺序不稳定（SwiftData to-many 集合语义），修复方案（中间实体 or `jumpChainOrderData`）见 [Tunnel.jumpChain 注释](Sources/Domain/Models/Tunnel.swift)，转入 T2.3
+
+### Changed
+- **Package.swift platforms `.macOS(.v13)` → `.macOS(.v14)`**（T2.1 前置）— SwiftData 需要 macOS 14+；同步更新 [README.md](README.md)（"macOS 14 Sonoma 及以上"）、[DESIGN.md §1.3/§4.4](DESIGN.md)；CI runner 早在 `macos-14`，无需改动。PLAN §S2 风险栏"macOS 13 回落 Core Data"已解除。
+
+## [Previously]
+
+### Added
 - **Sprint S1 T1.5 完成 (2026-07-30)**：补 4 条针对性单元测试，锁定 T1.1-T1.3 期间修的两个真 bug 与两个隐藏契约，`MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 29/29 passed
   - [testEventStreamFinishesAfterFailedConnect](Tests/MyTunnelTests/LibSSH2EngineTests.swift)：连接失败后 `LibSSH2Engine.events` 必须 finish，避免消费方 `for-await` 永久挂起
   - [testLiveHandshakeAgainstDockerSSHD](Tests/MyTunnelTests/LibSSH2EngineTests.swift) 新增 ECDSA 回归断言：如果指纹回到 `SHA256:/Lzu9TX1HRwfCogIzj6RNfb2ng0dov4wAx2U6Vm0HOI` 说明 [libssh2_session_method_pref](Sources/SSH/LibSSH2Engine.swift) 被误删，测试给出明确的失败信号

@@ -35,7 +35,7 @@
 ### 1.3 非目标（Out of Scope）
 - 不做完整的 SSH 终端仿真（不是 Terminal 替代品）
 - 不做 SFTP 文件传输 UI（一期）
-- 不做跨平台版本（一期只支持 macOS 13+）
+- 不做跨平台版本（一期只支持 macOS 14+）
 - 不做 VPN 层 / TUN 设备的接管
 
 ---
@@ -93,7 +93,7 @@
 | 启动 | 冷启动到菜单栏可见 < 800ms |
 | 稳定 | MTBF > 30 天；断线重连成功率 > 99%（网络恢复后） |
 | 安全 | 私钥 / 密码走 Keychain；不落盘明文；沙盒化 |
-| 兼容 | macOS 13 Ventura+，Universal Binary（Intel + Apple Silicon） |
+| 兼容 | macOS 14 Sonoma+，Universal Binary（Intel + Apple Silicon） |
 | 可访问性 | 支持 VoiceOver、动态字号 |
 | 国际化 | 首版：简体中文 + English |
 
