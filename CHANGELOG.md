@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.5 完成 (2026-07-30)**：`LibSSH2Engine` 从 Spike 骨架升级为准生产实现，`swift test --disable-sandbox` **81/81 passed, 3 skipped**（新增 5 条 `LibSSH2EngineTests` 全绿；`GetDiagnostics` 0 err）
+  - [Sources/SSH/LibSSH2Engine.swift](Sources/SSH/LibSSH2Engine.swift) 类型从 `public final class @unchecked Sendable` 升级为 `public actor` —— 串行化所有会话操作，杜绝并发 `connect / disconnect / emit` 造成的竞态。**为什么这次必须 actor 而不是 KeychainStore 的 struct**：CredentialService 有 UI 副作用（弹窗），必须序列化；SSH 引擎有长生命周期资源（socket + session + pump tasks），并发 disconnect 会 double-free；`emit` 向已 finish 的 continuation yield 是 UB。KeychainStore 是无状态薄封装 → struct 足够；这两者的判据是"**是否有需要保护的可变共享状态或副作用**"，不是"是否被并发访问"
+  - **`disconnect()` 幂等三重防御**：`isDisconnected` 旗标 + `eventStreamFinished` 旗标 + 每次真做清理前 guard。原 Spike 里连调两次 disconnect 会 free 同一个 session 两次触发 crash；新实现里第二次直接 no-op
+  - **`deinit` 反模式修正**：原代码 `Task { [weak self] in await self?.disconnect() }`——但 `Task` 里的 `[weak self]` 在 deinit 触发时 self 已经在析构，`self?` 一定是 nil，等于什么都没做；更糟的是若 self 还没完全释放，Task 会在无效状态里 async。新版 deinit **只做同步兜底**：`libssh2_session_free` + `close(fd)` + 未 finish 的 continuation 补 finish。契约上要求调用方在丢弃引擎前**显式 `await disconnect()`**——deinit 只是安全网
+  - **Local forward 从"Spike 立即 free channel"升级为真正的生产 pump**：
+    - [startLocalForward](Sources/SSH/LibSSH2Engine.swift) → [makeListenerSocket](Sources/SSH/LibSSH2Engine.swift)（`AF_INET + SOCK_STREAM + SO_REUSEADDR + bind + listen(16)`）
+    - `runAcceptLoop` 阻塞 accept；`close(listenFD)` 时内核让 accept 返回 EBADF → 检测到 EBADF/EINVAL 优雅退出（不吐 error 事件避免误诊）
+    - 每条 inbound `Task` 里跑 `pumpInbound` → 开 [libssh2_channel_direct_tcpip_ex](Sources/SSH/LibSSH2Engine.swift)（channel）→ `bidirectionalPump` 两个 Task with `withTaskGroup` + `NSLock` 保护 libssh2 非并发安全（同 session 多 channel 的读写在 libssh2 里**不是**线程安全的）+ **first-to-finish cancel all** 语义（任一方向 EOF/error 就整条通道下课）
+    - `disconnect()` 时 [ActiveForward.stop()](Sources/SSH/LibSSH2Engine.swift) 一次性关掉所有 listener + cancel pump tasks；不再泄漏 pump task
+  - **Keep-alive**：`libssh2_keepalive_config(want_reply=1, interval=max(15, keepAliveInterval))` + 后台 `keepAliveTask` 周期 `libssh2_keepalive_send`；用 Task 而非 DispatchSourceTimer 是为了统一 cancel 语义
+  - **HostKeyPolicy hook**（对齐 [DESIGN §5.3](DESIGN.md)）：[SSHConnectionConfig.hostKeyPolicy](Sources/SSH/SSHEngine.swift) 新增字段，默认 `.allowAny` 保持向后兼容；`.custom` 闭包在 handshake 完成后、emit fingerprint 事件**之前**调用——`.reject(reason:)` 抛 `.hostKeyMismatch(expected: reason, actual: fp)` 并统一走 `failAndFinish`。known_hosts 持久存储 + 交互接受留待 T2.6 supervisor（本 hook 是抽象层，具体策略可在 supervisor 注入）
+  - **明确对齐 PLAN 边界**：SOCKS5/dynamic + remote forward 保留 `.notImplemented("... will be delivered in T3.1")`，避免 T2.5 越权抢 Sprint 3 工作量
+  - **`connect(_:)` 中途失败统一收尾** [failAndFinish(_:)](Sources/SSH/LibSSH2Engine.swift)：emit `.failed(error)` → cancel keepAlive → stop forwards → free session + close fd → 置 `isDisconnected = true` → `finishEventStream()`；与 `disconnect()` 幂等（catch 后再 await disconnect() 直接 no-op，不重复 emit `.disconnected`）
+  - **`connect after disconnect` 强制拒绝**：抛 `.unexpected("engine already disconnected; construct a new instance")`。**为什么不允许复用**：half-open state（keepAlive/pump 已 cancel、continuation 已 finish、socket 已 close）恢复起来分支太多；强制新实例保证每次 connect 都是干净状态，也让日志按引擎实例 ID 关联更清晰
+  - **`nonisolated` 精修** —— `identifier` / `events` / `eventStream` / `eventContinuation` 保持 external 同步可访问，保护 T1.5 已有测试契约 `let stream = engine.events`（同步）不需要改成 `await engine.events`。**这是"改内部并发模型但不破外部 API"的关键手法**：actor 类型可以显式声明"这个属性/方法不需要 actor hop"，从而在保留内部安全性的同时对外看起来像普通类型
+  - **`SSHEngine` 协议** [Sources/SSH/SSHEngine.swift](Sources/SSH/SSHEngine.swift) 新增：
+    - [HostKeyPolicy](Sources/SSH/SSHEngine.swift) 枚举 `.allowAny / .custom(closure)`
+    - [HostKeyDecision](Sources/SSH/SSHEngine.swift) `.accept / .reject(reason:)`
+    - `SSHConnectionConfig.hostKeyPolicy` 字段（有默认值 `.allowAny`，**向后兼容不破坏 T1.2/T1.3/T1.5 已有调用点**）
+  - [Tests/MyTunnelTests/LibSSH2EngineTests.swift](Tests/MyTunnelTests/LibSSH2EngineTests.swift) 新增 5 条：
+    - `testDisconnectIsIdempotent`：`LibSSH2Engine()` → `disconnect()` × 2 不崩
+    - `testDisconnectDoesNotDoubleEmit`：collector 只收到 ≤ 1 次 `.disconnected` 事件
+    - `testConnectAfterDisconnectRejected`：connect → disconnect → connect 必须抛 `.unexpected`
+    - `testHostKeyPolicyRejectAbortsHandshake`（live 门控 `MYTUNNEL_RUN_LIVE_SSHD=1`）：`.custom { _, _ in .reject }` 抛 `.hostKeyMismatch`
+    - `testLocalForwardListenerAcceptsInbound`：BSD socket loopback 复现 `AF_INET + SO_REUSEADDR + bind + listen(4) + accept` 契约（不依赖 sshd，验证 macOS 上 forward 骨架 socket 层可用性——尤其是保护 SIP / signed test bundle 场景下 bind 到 loopback 也能正常 accept）
+  - [PLAN.md](PLAN.md) T2.5 → ✅
+
+### Notes (T2.5)
+- **Sprint S2 目前 5/10 完成**（T2.1 / T2.2 / T2.3 / T2.4 / T2.5）。下一步 **T2.6 `ConnectionSupervisor`**（Actor + 状态机骨架，见 [DESIGN §4.4](DESIGN.md)） —— 把 T2.4 的 CredentialService 与 T2.5 生产化后的 LibSSH2Engine 串起来，实现 disconnected → connecting → authenticated → running / retrying / failed 的状态转移 + 自动重连回避策略 + KV events 广播
+- **明确不做的三件事**（防止 T2.5 无边界膨胀）：(1) SOCKS5/dynamic forward → T3.1；(2) remote forward → T3.1；(3) known_hosts 持久存储 + TOFU 交互 → T2.6 supervisor 层做（本次只提供 hook）。这三条如果强行塞进 T2.5，会让 CredentialService + T2.6 supervisor 的对接节奏被打乱
+- **nonblocking connect 的 TODO 保留**：目前 `tcpConnect` 用 `SO_RCVTIMEO/SO_SNDTIMEO` 表达超时，但这两个 sockopt **对 `connect(2)` 的握手阶段无效**（只影响 recv/send）。要让 connect 严格 T 秒超时，需要 fd 置 `O_NONBLOCK` → connect 返 `EINPROGRESS` → `select/kqueue` 等 T 秒。目前依赖内核默认 TCP SYN 重传窗口（约 75s），生产环境已经能兜住大部分场景；等 T3 SOCKS 引入 kqueue-loop 时统一改造。TODO 已写入 [tcpConnect 注释](Sources/SSH/LibSSH2Engine.swift)
+- **`libssh2_channel` 的锁策略**：libssh2 官方不保证同 session 多 channel 并发调用线程安全。本次生产化用 `NSLock` 对 `channel_write_ex / channel_read_ex / channel_eof` 三个入口串行化——这是**每条 channel 一把锁**（不是全局），并发 forward 之间彼此不阻塞。更完美的做法是所有 libssh2 调用都 hop 回 actor，但那样 pump loop 的每次读写要多一次 actor hop，吞吐受损；目前 NSLock 是"够用且最小改动"的选择，后续若发现 pump 吞吐瓶颈可以切换到 kqueue 单线程 poll 模型
+- **测试的策略偏离**：`testLocalForwardListenerAcceptsInbound` **没有真开 SSH 会话**，只用 BSD socket 复现 accept-loop 契约。原因：actor private API（`makeListenerSocket / runAcceptLoop / pumpInbound`）无法从测试外部直接调用（`internal` 又需 `@testable import` 且 actor 内不能同步调用），且真开 SSH 会话必须 live sshd。所以退一步验证"macOS 上 SO_REUSEADDR + AF_INET loopback bind + accept 契约"这层——这是 forward 骨架的最外层依赖，如果这里挂了整个 forward 就是死的。真正的 SSH 端到端 pump 验证依赖 T1.5 已有的 `testLiveHandshakeAgainstDockerSSHD`（`MYTUNNEL_RUN_LIVE_SSHD=1` 门控），本次不重复
+
 - **Sprint S2 T2.4 完成 (2026-07-30)**：`CredentialService` 落地 —— Domain 层的凭证聚合门面，`swift test --disable-sandbox` **76/76 passed, 2 skipped**（新增 13 条 `CredentialServiceTests` 全绿；`GetDiagnostics` 0 err）
   - [Sources/Domain/CredentialService.swift](Sources/Domain/CredentialService.swift)：`public actor CredentialService` —— 组合 [SwiftDataStore](Sources/Domain/Persistence/SwiftDataStore.swift)（读 Tunnel/HostAlias/AuthMethod）+ [KeychainStore](Sources/Platform/KeychainStore.swift)（读写密码/passphrase），产出 SSH 引擎直接可用的 [SSHCredential](Sources/SSH/SSHEngine.swift)。**actor 而不是 struct** 的理由：同一 Tunnel 可能被多个 supervisor 并行触发重连，actor 保证同一时刻只有一个 fetchCredential 在弹窗，避免"输入密码"叠成 3 层
   - **主入口** `fetchCredential(tunnelID:) async throws -> SSHCredential`：

@@ -53,6 +53,18 @@ public struct SSHForwardSpec: Equatable, Hashable, Sendable {
     }
 }
 
+/// Host key 校验策略。T2.5 只在协议层预留 hook，具体 known_hosts 存储比对
+/// 由 T3+ 的 supervisor 层实现；默认策略 `.allowAny` 保持向后兼容。
+public enum HostKeyPolicy: Sendable {
+    case allowAny
+    case custom(@Sendable (_ fingerprintSHA256: String, _ endpoint: SSHEndpoint) -> HostKeyDecision)
+}
+
+public enum HostKeyDecision: Sendable, Equatable {
+    case accept
+    case reject(reason: String)
+}
+
 /// 单次连接的完整参数。
 public struct SSHConnectionConfig: Sendable {
     public let endpoint: SSHEndpoint
@@ -60,19 +72,22 @@ public struct SSHConnectionConfig: Sendable {
     public let forwards: [SSHForwardSpec]
     public let connectTimeout: TimeInterval
     public let keepAliveInterval: TimeInterval
+    public let hostKeyPolicy: HostKeyPolicy
 
     public init(
         endpoint: SSHEndpoint,
         credential: SSHCredential,
         forwards: [SSHForwardSpec] = [],
         connectTimeout: TimeInterval = 10,
-        keepAliveInterval: TimeInterval = 30
+        keepAliveInterval: TimeInterval = 30,
+        hostKeyPolicy: HostKeyPolicy = .allowAny
     ) {
         self.endpoint = endpoint
         self.credential = credential
         self.forwards = forwards
         self.connectTimeout = connectTimeout
         self.keepAliveInterval = keepAliveInterval
+        self.hostKeyPolicy = hostKeyPolicy
     }
 }
 
