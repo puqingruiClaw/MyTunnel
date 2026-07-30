@@ -102,6 +102,34 @@ final class SystemSSHEngineTests: XCTestCase {
         XCTAssertTrue(hasPair(args, "-o", "ProxyJump=bastion"))
     }
 
+    /// T1.5 覆盖点：`forwards: []` 时不应产生任何 `-L/-R/-D`，
+    /// 且 `-i` / `IdentitiesOnly=yes` / 端口 / 目标 user@host 仍完整。
+    /// 这条测试保护"只握手不转发"的场景（例如以后做 keep-alive 探针连接）。
+    func testBuildArgumentsWithoutForwardsProducesNoForwardFlags() {
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "bastion.example", port: 22),
+            credential: .privateKey(
+                user: "svc",
+                privateKeyPath: URL(fileURLWithPath: "/etc/mytunnel/id_ed25519"),
+                passphrase: nil
+            ),
+            forwards: []
+        )
+        let args = SystemSSHEngine.buildArguments(config: cfg)
+
+        XCTAssertFalse(args.contains("-L"), "no forwards -> no -L")
+        XCTAssertFalse(args.contains("-R"), "no forwards -> no -R")
+        XCTAssertFalse(args.contains("-D"), "no forwards -> no -D")
+
+        // 关键护栏仍在
+        XCTAssertTrue(args.contains("-N"))
+        XCTAssertTrue(args.contains("-T"))
+        XCTAssertTrue(hasPair(args, "-p", "22"))
+        XCTAssertTrue(hasPair(args, "-i", "/etc/mytunnel/id_ed25519"))
+        XCTAssertTrue(hasPair(args, "-o", "IdentitiesOnly=yes"))
+        XCTAssertEqual(args.last, "svc@bastion.example")
+    }
+
     // MARK: - Stderr parser (pure)
 
     func testParseAuthenticatedLine() {
@@ -172,6 +200,30 @@ final class SystemSSHEngineTests: XCTestCase {
     func testParseUnknownLineReturnsNil() {
         XCTAssertNil(SystemSSHEngine.parseStderrLine("debug1: something noisy", pendingForwards: []))
         XCTAssertNil(SystemSSHEngine.parseStderrLine("   ", pendingForwards: []))
+    }
+
+    /// T1.5 覆盖点：真实 OpenSSH 输出偶尔带 `\r`（远端 pty / Windows sshd）
+    /// 或前导空白（`debug1:` 缩进续行），解析器必须鲁棒；
+    /// 当前实现依赖 `String.trimmingCharacters(in: .whitespaces)`，此测试锁定该行为。
+    func testParseStderrLineHandlesCRLFAndLeadingWhitespace() {
+        // 认证成功 + 尾随 CR
+        if case .authenticated = SystemSSHEngine.parseStderrLine(
+            "Authenticated to gw ([10.0.0.1]:22) using \"publickey\".\r",
+            pendingForwards: []
+        ) { /* ok */ } else {
+            XCTFail("CRLF should not defeat authenticated matcher")
+        }
+
+        // 前导空白 + Permission denied
+        if case let .failed(err) = SystemSSHEngine.parseStderrLine(
+            "\t  alice@example.com: Permission denied (publickey).",
+            pendingForwards: []
+        ), case .authenticationFailed = err { /* ok */ } else {
+            XCTFail("leading whitespace should not defeat permission-denied matcher")
+        }
+
+        // 单独一个 \r（空行）应视作噪声
+        XCTAssertNil(SystemSSHEngine.parseStderrLine("\r", pendingForwards: []))
     }
 
     // MARK: - Password credential rejected in spike

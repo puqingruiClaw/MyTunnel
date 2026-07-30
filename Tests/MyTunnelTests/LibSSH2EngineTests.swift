@@ -80,6 +80,45 @@ final class LibSSH2EngineTests: XCTestCase {
         await engine.disconnect()
     }
 
+    /// T1.5 覆盖点：**连接失败后事件流必须被 finish**，否则订阅方会永远挂住。
+    /// 这里我们在开 for-await 之前拿住 stream，触发 connect 失败 + disconnect，
+    /// 然后要求 stream 能在 2s 内正常结束（`for-await` 退出循环）。
+    func testEventStreamFinishesAfterFailedConnect() async {
+        let engine = LibSSH2Engine()
+        let stream = engine.events
+
+        // 后台起一个 collector；如果 stream 不 finish，这个 task 会永远挂着
+        let collector = Task { () -> Int in
+            var n = 0
+            for await _ in stream { n += 1 }
+            return n
+        }
+
+        // 触发一个必失败的连接（保留端口 1）
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "127.0.0.1", port: 1),
+            credential: .password(user: "nobody", password: "nobody"),
+            forwards: [],
+            connectTimeout: 1
+        )
+        _ = try? await engine.connect(cfg)
+        await engine.disconnect()
+
+        // 等 collector 收敛；如果 stream 没有 finish，withTimeout 会超时
+        let value = await withTaskGroup(of: Int?.self) { group -> Int? in
+            group.addTask { await collector.value }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                collector.cancel()
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? nil
+        }
+        XCTAssertNotNil(value, "events stream should finish after disconnect (avoid consumer hang)")
+    }
+
     // MARK: - Real sshd (skipped until Docker fixture is up)
 
     /// 针对 `scripts/test-sshd.sh` 的靶机验证 handshake + 公钥认证成功，
@@ -107,6 +146,14 @@ final class LibSSH2EngineTests: XCTestCase {
             fp,
             "SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0",
             "fingerprint should match fixtures/known_hosts ed25519 entry"
+        )
+        // T1.5 覆盖点：**method_pref 必须让协商选中 ED25519**。
+        // 如果 ECDSA 悄悄回来了，这里给一个有信息量的断言，
+        // 直接指认对面回归的算法，避免只看到 base64 不同一头雾水。
+        let ecdsaFingerprint = "SHA256:/Lzu9TX1HRwfCogIzj6RNfb2ng0dov4wAx2U6Vm0HOI"
+        XCTAssertNotEqual(
+            fp, ecdsaFingerprint,
+            "hostkey negotiation regressed to ECDSA — check libssh2_session_method_pref call"
         )
         await engine.disconnect()
     }

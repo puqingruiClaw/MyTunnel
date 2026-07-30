@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S1 T1.5 完成 (2026-07-30)**：补 4 条针对性单元测试，锁定 T1.1-T1.3 期间修的两个真 bug 与两个隐藏契约，`MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 29/29 passed
+  - [testEventStreamFinishesAfterFailedConnect](Tests/MyTunnelTests/LibSSH2EngineTests.swift)：连接失败后 `LibSSH2Engine.events` 必须 finish，避免消费方 `for-await` 永久挂起
+  - [testLiveHandshakeAgainstDockerSSHD](Tests/MyTunnelTests/LibSSH2EngineTests.swift) 新增 ECDSA 回归断言：如果指纹回到 `SHA256:/Lzu9TX1HRwfCogIzj6RNfb2ng0dov4wAx2U6Vm0HOI` 说明 [libssh2_session_method_pref](Sources/SSH/LibSSH2Engine.swift) 被误删，测试给出明确的失败信号
+  - [testBuildArgumentsWithoutForwardsProducesNoForwardFlags](Tests/MyTunnelTests/SystemSSHEngineTests.swift)：`forwards: []` 时不生成 `-L/-R/-D`，但 `-N -T -p -i -o IdentitiesOnly=yes` / `user@host` 完整；保护未来 keep-alive 探针连接场景
+  - [testParseStderrLineHandlesCRLFAndLeadingWhitespace](Tests/MyTunnelTests/SystemSSHEngineTests.swift)：OpenSSH stderr 可能带 `\r`（pty/Windows sshd）或前导空白，解析器必须鲁棒
+
 - **Sprint S1 T1.1 / T1.2 / T1.3 运行时验证全部通过 (2026-07-30)**
   - T1.1：`make sshd-up && make sshd-smoke` 返回 `hello-from-mytunnel-test`；容器 host key 指纹与 [Tests/Fixtures/known_hosts](Tests/Fixtures/known_hosts) 完全一致（ED25519 `SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0`、RSA `SHA256:d/AnyyvSwAy5IxcYQCUYNOK6dGESjRSJR1tRNwtk+fg`）
   - T1.2：`MYTUNNEL_RUN_LIVE_SSHD=1 swift test` 26/26 passed；`testLiveHandshakeAgainstDockerSSHD` 完成 libssh2 → handshake → 公钥认证 → direct-tcpip 全链路，实测指纹与 known_hosts ED25519 条目一致
