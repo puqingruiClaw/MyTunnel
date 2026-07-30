@@ -1,7 +1,6 @@
 import Foundation
 import Combine
 import Logging
-import AppKit
 import MyTunnelDomain
 import MyTunnelPlatform
 import MyTunnelSSH
@@ -47,25 +46,10 @@ public final class AppState: ObservableObject {
     public init() {
         // 起步时给一个 no-op backend，避免视图在装配完成前崩溃。
         self.viewModel = TunnelListViewModel(backend: NullBackend())
-        registerTerminationObserver()
-    }
-
-    private func registerTerminationObserver() {
-        // 应用即将退出时同步等待 stopAll —— 避免留下 half-open 的 supervisor / socket。
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            let sem = DispatchSemaphore(value: 0)
-            Task { @MainActor in
-                await self.shutdown()
-                sem.signal()
-            }
-            // 给 5s 上限，避免退出时无限挂起
-            _ = sem.wait(timeout: .now() + .seconds(5))
-        }
+        // 注：不再注册 willTerminateNotification observer —— 那个实现在主线程用
+        // DispatchSemaphore.wait 等待 @MainActor Task 会死锁（Sprint 4 review #2）。
+        // 应用退出的清理改由 [AppDelegate.applicationShouldTerminate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppDelegate.swift) 通过
+        // `.terminateLater` + detached Task 驱动，见其 doc comment。
     }
 
     /// 应用启动时调用（在 [MyTunnelApp](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 的 `.task` 或 [AppDelegate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppDelegate.swift) 里触发）。
@@ -98,8 +82,10 @@ public final class AppState: ObservableObject {
             let monitor = NetworkMonitor()
             await manager.attachNetworkMonitor(monitor)
             self.networkMonitor = monitor
-            // 桥接：把 monitor 事件转成 @Published，供 MenuBar / 主窗口用
-            let stream = monitor.events
+            // 桥接：**独立** subscribe 一条 stream，与 TunnelManager 内部的 subscribe 互不抢事件。
+            // （Sprint 4 review #1 修复：原来两处消费同一 events stream，AsyncStream 单播
+            // 会导致 UI 桥或 supervisor 分发丢事件。）
+            let stream = await monitor.subscribe()
             self.networkObserverTask = Task { [weak self] in
                 for await snap in stream {
                     guard let self else { return }

@@ -264,7 +264,8 @@ public actor TunnelManager {
         if let old = networkMonitor { await old.stop() }
         networkMonitor = monitor
 
-        let stream = monitor.events
+        // 独立订阅一条 stream —— 与 AppState 那条互不抢事件（fan-out 语义）。
+        let stream = await monitor.subscribe()
         networkTask = Task { [weak self] in
             for await snap in stream {
                 await self?.handleNetworkChange(snap)

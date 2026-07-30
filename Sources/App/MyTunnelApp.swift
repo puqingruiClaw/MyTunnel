@@ -18,13 +18,21 @@ struct MyTunnelApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("MyTunnel") {
+        // **Sprint 4 review #6**：显式 `id: "main"` —— 让菜单栏的 openMainWindow 通过
+        // `@Environment(\.openWindow) openWindow(id:)` 精确定位，摆脱依赖 title 字符串遍历
+        // `NSApp.windows` 的脆弱做法（本地化 / title 修改都会静默失效）。
+        WindowGroup("MyTunnel", id: "main") {
             MainWindowView(editorBackendProvider: { [appState] in appState.editorBackend })
                 .environmentObject(appState)
                 .environmentObject(appState.viewModel)
                 .environmentObject(appState.networkStatus)
                 .frame(minWidth: 820, minHeight: 520)
-                .task { await appState.bootstrap() }
+                .task {
+                    // 把 appState 注入给 AppDelegate —— 供 applicationShouldTerminate 调
+                    // shutdown() 使用（Sprint 4 review #2 修复：由 delegate 驱动异步退出）。
+                    appDelegate.appState = appState
+                    await appState.bootstrap()
+                }
         }
         .commands {
             CommandGroup(replacing: .newItem) { }
