@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.4 完成 (2026-07-30)**：`CredentialService` 落地 —— Domain 层的凭证聚合门面，`swift test --disable-sandbox` **76/76 passed, 2 skipped**（新增 13 条 `CredentialServiceTests` 全绿；`GetDiagnostics` 0 err）
+  - [Sources/Domain/CredentialService.swift](Sources/Domain/CredentialService.swift)：`public actor CredentialService` —— 组合 [SwiftDataStore](Sources/Domain/Persistence/SwiftDataStore.swift)（读 Tunnel/HostAlias/AuthMethod）+ [KeychainStore](Sources/Platform/KeychainStore.swift)（读写密码/passphrase），产出 SSH 引擎直接可用的 [SSHCredential](Sources/SSH/SSHEngine.swift)。**actor 而不是 struct** 的理由：同一 Tunnel 可能被多个 supervisor 并行触发重连，actor 保证同一时刻只有一个 fetchCredential 在弹窗，避免"输入密码"叠成 3 层
+  - **主入口** `fetchCredential(tunnelID:) async throws -> SSHCredential`：
+    - `.password` → 先读 Keychain，miss 走 prompt provider 输入 + 顺手写回 Keychain（下次直接命中）
+    - `.publicKey(passphraseInKeychain: false)` → `.privateKey(user, path, passphrase: nil)`
+    - `.publicKey(passphraseInKeychain: true)` → 读 Keychain 拿 passphrase（同样 miss-then-prompt）
+    - `.agent` / `.keyboardInteractive` → 显式抛 `.configurationInvalid`（[SSHCredential](Sources/SSH/SSHEngine.swift) 目前只建模 password/privateKey 两种，Sprint S3 补齐 agent 后再放行；这条路径给出**清晰错误**比默默 fallback 好）
+  - **write API**：`storePassword(user:host:port:)` / `storePassphrase(host:ref:)`（upsert 语义与 `KeychainStore.set` 一致）+ `forgetSecret(account:)` 幂等（吞 `notFound`，便于 UI 直接接"忘记密码"按钮）
+  - **分层关键 —— `CredentialPromptProviding` 协议**：Service 完全不依赖 UI 库，通过 `Sendable` 协议注入密码请求器。契约：用户取消 → 抛 `.userCancelled`（不是空字符串）；provider 可为 `nil`（headless / 首次批量导入场景），此时缺凭证抛 `.configurationInvalid` 而非挂起等 UI
+  - **account key 规则集中到 [CredentialAccountKey](Sources/Domain/CredentialService.swift)**（对应 [DESIGN §5.2](DESIGN.md)）：`ssh:<user>@<host>:<port>` / `passphrase:<host>@<ref>`。为什么归到一处：读、写、删三处必须走同一份键；若未来要加 tunnelID 维度只改这一处
+  - **错误归一化**：[CredentialServiceError](Sources/Domain/CredentialService.swift) 四态 —— `.hostMissing(tunnelID:) / .configurationInvalid(reason:) / .userCancelled / .underlying(Error)`；Keychain 与 SwiftData 的底层错误用 `.underlying` 携带原始 error 透传，避免调用方拆多层
+  - **策略细节**：ensureSecret 里 prompt 成功但**写回 Keychain 失败**只 warn 不抛，保证"用户已经输入了密码"这条主路径不被基础设施抖动打断
+  - [Tests/MyTunnelTests/CredentialServiceTests.swift](Tests/MyTunnelTests/CredentialServiceTests.swift)：13 条测试完整覆盖矩阵 —— password Keychain 命中 / password miss→prompt→回写→**第二次直接命中不再触发 prompt**（通过 StubPromptProvider.callCount 断言）/ password miss 无 provider→configurationInvalid / publicKey 无 passphrase / publicKey+passphrase Keychain 命中 / publicKey 缺 identityFile→configurationInvalid / publicKey+passphrase 缺 keychainRef→configurationInvalid / .agent 拒绝 / .keyboardInteractive 拒绝 / tunnel 无 host→hostMissing / storePassword→fetch→forgetSecret（幂等验证：连删两次不抛）端到端 / prompt 抛 .userCancelled 透传 / account key 形状锁定。测试用 `Tests/MyTunnelTests/CredentialServiceTests.swift` 内定义的 `StubPromptProvider`（`@unchecked Sendable` + `NSLock` 记录 callCount）+ UUID 前缀 Keychain service 隔离
+  - [PLAN.md](PLAN.md) T2.4 → ✅
+
+### Notes (T2.4)
+- **Sprint S2 目前 4/10 完成**（T2.1 / T2.2 / T2.3 / T2.4）。下一步 T2.5 `SSHEngine 协议 & LibSSH2Engine 生产化` —— 把 T1.2/T1.3 的 Spike 实现升级到能被 CredentialService 供给凭证、能被 ConnectionSupervisor（T2.6）驱动的生产形态
+- **关于 `.agent` / `.keyboardInteractive` 的目前拒绝**：这是**故意的**。目前 [SSHCredential](Sources/SSH/SSHEngine.swift) 只有 `.password / .privateKey` 两个 case；如果 CredentialService 遇到 `.agent` 默默 fallback 到某种 password 语义，就会在真正跑连接时用错凭证方式，产生"迷惑性认证失败"。抛清晰的 `.configurationInvalid` 让 UI 层能显式阻止用户选择尚不支持的认证方式。Sprint S3 引擎补 agent case 后同步开放
+- **测试的 Sendable 折中**：`StubPromptProvider` 用 `@unchecked Sendable` + `NSLock` 而不是 actor，是为了在 XCTest 同步断言里能直接读 `callCount`（actor property 访问必须 `await`，会让断言写起来啰嗦）。对**测试代码**这个复杂度可以接受，生产代码里不会这样做
+
 - **Sprint S2 T2.3 完成 (2026-07-30)**：Keychain 门面 + `jumpChain` 顺序遗留一并解除，`swift test --disable-sandbox` **63/63 passed, 2 skipped**（新增 11 条 `KeychainStoreTests` + 5 条 jumpChain 顺序稳定性测试全绿；`GetDiagnostics` 0 err）
   - [Sources/Platform/KeychainStore.swift](Sources/Platform/KeychainStore.swift)：`public struct KeychainStore`（同步 API —— Security framework 的 `SecItem*` 内部已线程安全，套 actor 只会把同步调用强行 `async` 化没有收益）；`set/get/delete/exists` 四段 CRUD + `setString/getString` UTF-8 便捷方法；`set` 语义为 **upsert**（先 `SecItemUpdate` 失败再 `SecItemAdd`），杜绝 `errSecDuplicateItem` 从调用方冒出来
   - [KeychainError](Sources/Platform/KeychainStore.swift)：`.notFound / .duplicateItem / .unhandled(status:, message:)` 三态归一化 OSStatus；`LocalizedError.errorDescription` 中文化便于 UI 直接展示；`unhandled` 保留原始 status/message 便于日志排查
