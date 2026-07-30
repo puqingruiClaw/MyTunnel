@@ -102,6 +102,77 @@ final class SystemSSHEngineTests: XCTestCase {
         XCTAssertTrue(hasPair(args, "-o", "ProxyJump=bastion"))
     }
 
+    // MARK: - T4.3 ProxyJump
+
+    /// 单跳：`-J alice@bastion:2222`。
+    func testBuildArgumentsWithSingleJumpHost() {
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "target.internal", port: 22),
+            credential: .privateKey(
+                user: "bob",
+                privateKeyPath: URL(fileURLWithPath: "/tmp/id"),
+                passphrase: nil
+            ),
+            jumpChain: [
+                SSHJumpHost(
+                    endpoint: SSHEndpoint(host: "bastion.example", port: 2222),
+                    credential: .privateKey(
+                        user: "alice",
+                        privateKeyPath: URL(fileURLWithPath: "/tmp/id"),
+                        passphrase: nil
+                    )
+                )
+            ]
+        )
+        let args = SystemSSHEngine.buildArguments(config: cfg)
+        XCTAssertTrue(hasPair(args, "-J", "alice@bastion.example:2222"),
+                      "expected -J alice@bastion.example:2222 in \(args)")
+        XCTAssertEqual(args.last, "bob@target.internal")
+    }
+
+    /// 多跳：`-J u1@h1:22,u2@h2:2222,u3@h3:22` —— 顺序 == config.jumpChain 顺序。
+    func testBuildArgumentsWithMultiJumpChainPreservesOrder() {
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "target", port: 22),
+            credential: .privateKey(
+                user: "svc",
+                privateKeyPath: URL(fileURLWithPath: "/k"),
+                passphrase: nil
+            ),
+            jumpChain: [
+                SSHJumpHost(
+                    endpoint: SSHEndpoint(host: "hop1", port: 22),
+                    credential: .privateKey(user: "u1", privateKeyPath: URL(fileURLWithPath: "/k"), passphrase: nil)
+                ),
+                SSHJumpHost(
+                    endpoint: SSHEndpoint(host: "hop2", port: 2222),
+                    credential: .privateKey(user: "u2", privateKeyPath: URL(fileURLWithPath: "/k"), passphrase: nil)
+                ),
+                SSHJumpHost(
+                    endpoint: SSHEndpoint(host: "hop3", port: 22),
+                    credential: .privateKey(user: "u3", privateKeyPath: URL(fileURLWithPath: "/k"), passphrase: nil)
+                )
+            ]
+        )
+        let args = SystemSSHEngine.buildArguments(config: cfg)
+        XCTAssertTrue(hasPair(args, "-J", "u1@hop1:22,u2@hop2:2222,u3@hop3:22"),
+                      "expected multi-hop -J string in \(args)")
+    }
+
+    /// jumpChain 为空 → 不产生 -J。
+    func testBuildArgumentsWithoutJumpChainOmitsDashJ() {
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "target"),
+            credential: .privateKey(
+                user: "u",
+                privateKeyPath: URL(fileURLWithPath: "/k"),
+                passphrase: nil
+            )
+        )
+        let args = SystemSSHEngine.buildArguments(config: cfg)
+        XCTAssertFalse(args.contains("-J"), "empty jumpChain should not emit -J")
+    }
+
     /// T1.5 覆盖点：`forwards: []` 时不应产生任何 `-L/-R/-D`，
     /// 且 `-i` / `IdentitiesOnly=yes` / 端口 / 目标 user@host 仍完整。
     /// 这条测试保护"只握手不转发"的场景（例如以后做 keep-alive 探针连接）。

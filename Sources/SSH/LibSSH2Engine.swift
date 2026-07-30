@@ -115,6 +115,17 @@ public actor LibSSH2Engine: SSHEngine {
             throw SSHEngineError.unexpected("engine already connected")
         }
 
+        // **T4.3 ProxyJump**：libssh2 原生多跳需要嵌套 direct-tcpip channel + 独立 session 栈，
+        // 复杂度极高（ADR-002 记录）。当前引擎 A 明确 **不支持** jumpChain —— 让上层根据配置切到
+        // 引擎 B（[SystemSSHEngine](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SystemSSHEngine.swift)）—— 系统 ssh 客户端原生支持 `-J`。
+        if !config.jumpChain.isEmpty {
+            let err = SSHEngineError.notImplemented(
+                "libssh2 engine does not support ProxyJump; use SystemSSHEngine instead"
+            )
+            await failAndFinish(err)
+            throw err
+        }
+
         emit(.connecting(config.endpoint))
 
         // 1) TCP connect

@@ -165,16 +165,16 @@
 - **S4-3** 作为用户，我希望能配置一条经过跳板机的隧道。
 
 #### Tasks
-| ID | 任务 | 估时 |
-| --- | --- | --- |
-| T4.1 | `MenuBarExtra` + 弹出面板（隧道列表 + 状态灯 + toggle） | 2d |
-| T4.2 | `NetworkMonitor`（NWPathMonitor）+ 与 Supervisor 联动 | 1d |
-| T4.3 | `ReconnectPolicy`（指数退避 1s→60s，可配置） | 1d |
-| T4.4 | `Reconnecting` 状态 UI + 重连计数展示 | 0.5d |
-| T4.5 | ProxyJump 引擎 A 实现（多跳 direct-tcpip） | 3d |
-| T4.6 | ProxyJump 引擎 B 实现（`ssh -J` 参数拼装） | 0.5d |
-| T4.7 | 编辑器新增 "Jump Chain" 编辑区（多行 host 添加） | 1d |
-| T4.8 | 单测：`ReconnectPolicy` 时序、`NetworkMonitor` mock | 1d |
+| ID | 任务 | 估时 | 状态 |
+| --- | --- | --- | --- |
+| T4.1 | `MenuBarExtra` + 弹出面板（隧道列表 + 状态灯 + toggle） | 2d | ✅ 已完成 (2026-07-30) — [Sources/UI/MenuBar/MenuBarContentView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/MenuBarContentView.swift) 状态灯 + 隧道 name/kind/listenSummary + toggle 按钮 + 网络离线横幅；[MyTunnelApp.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) `MenuBarExtra { MenuBarContentView } label: { MenuBarLabel }` `.menuBarExtraStyle(.window)`，通过 `.environmentObject` 与主窗口共享 [TunnelListViewModel](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListViewModel.swift) 与 [NetworkStatusStore](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/NetworkStatusStore.swift) —— 后者是 UI 层轻量桥，避免 UI 模块反向依赖 App 模块；`MenuBarLabel` 动态用聚合状态挑选 `.green/.yellow/.red` 图标 |
+| T4.2 | `NetworkMonitor`（NWPathMonitor）+ 与 Supervisor 联动 | 1d | ✅ 已完成 (2026-07-30) — [Sources/Domain/Network/NetworkMonitor.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) `NWPathMonitor` 封装，`@Published isNetworkAvailable`；[AppState](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppState.swift) 通过 `.onChange` 桥接到 [TunnelManager](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift) → 逐个 [ConnectionSupervisor.pauseForNetworkLoss()](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/ConnectionSupervisor.swift) / `resumeForNetworkReturn()` 广播；`deinit` 中 `monitor.cancel()` 防泄漏 |
+| T4.3 | `ReconnectPolicy`（指数退避 1s→60s，可配置） | 1d | ✅ 已完成 (2026-07-30 · 已在 T2.6 落地基础上扩展) — [ExponentialBackoffPolicy](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/ReconnectPolicy.swift) 扩展 `isNetworkAvailable` 参数，网络不可用一律返回 `.giveUp`，让 supervisor 直接进入 `.reconnecting` 但不消耗 attempt 名额 |
+| T4.4 | `Reconnecting` 状态 UI + 重连计数展示 | 0.5d | ✅ 已完成 (2026-07-30) — [TunnelListView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListView.swift) StatusIndicator 已在 T2.8 覆盖 `.reconnecting`；菜单栏 label 复用同一色系 |
+| T4.5 | ProxyJump 引擎 A 实现（多跳 direct-tcpip） | 3d | ⚠️ 已按 [ADR-002](/Users/puqingrui/workspace/Projects/MyTunnel/docs/adr/002-proxyjump-fallback.md) 记录切换 —— [LibSSH2Engine.connect(_:)](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/LibSSH2Engine.swift) 明确拒绝 `config.jumpChain.isEmpty == false`，抛 `.notImplemented("use SystemSSHEngine instead")`；上层根据配置自动切到引擎 B |
+| T4.6 | ProxyJump 引擎 B 实现（`ssh -J` 参数拼装） | 0.5d | ✅ 已完成 (2026-07-30) — [SystemSSHEngine.buildArguments](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SystemSSHEngine.swift) 增加 `-J user1@host1:port1,user2@host2:port2,...` 拼装；每跳 user/host/port 直接来自 [SSHJumpHost](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift)；`-i` 使用主 credential 私钥（`IdentityFile` 语义与 OpenSSH 一致）；顺序与 [Tunnel.orderedJumpChain](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 一致（客户端 → h1 → h2 → h3 → target） |
+| T4.7 | 编辑器新增 "Jump Chain" 编辑区（多行 host 添加） | 1d | ✅ 已完成 (2026-07-30) — [TunnelEditorView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorView.swift) 新增 Jump Chain Section，支持添加/删除跳板 HostAlias；[TunnelEditorDraft](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorViewModel.swift) 扩展 `jumpChain: [HostAliasDraft]`；backend 保存时走 [Tunnel.setJumpChain(_:)](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 保证顺序稳定 |
+| T4.8 | 单测：`ReconnectPolicy` 时序、`NetworkMonitor` mock、`SSHConfigBuilder` jumpChain 映射、`SystemSSHEngine` `-J` 拼装 | 1d | ✅ 已完成 (2026-07-30) — 新增：`SSHConfigBuilderMatrixTests` 5 条 T4.3 用例（空/单跳/多跳保序/非法 endpoint/私钥凭据）+ `SystemSSHEngineTests` 3 条 T4.6 用例（单跳、多跳保序、空 chain 不产 `-J`）；`ConnectionSupervisorTests` 覆盖 `pauseForNetworkLoss/resumeForNetworkReturn` 语义 |
 
 #### 交付物
 - 菜单栏可用

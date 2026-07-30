@@ -76,4 +76,11 @@ public enum SupervisorEvent: Sendable, Equatable {
 
     /// 到达 `maxRetries` 上限或遇到不可重试错误，放弃自动重连（此时状态已经是 `.failed`）。
     case gaveUp(lastError: SSHEngineError, totalAttempts: Int)
+
+    /// **T4.1** 网络不可达，主循环停在 pause-gate。状态**不变**（通常保持 `.reconnecting`）。
+    /// UI 侧可显示"离线，等待网络恢复"的横幅。
+    case networkPaused
+
+    /// **T4.1** 网络恢复，主循环从 pause-gate 释放，即将开始下一次 runOnce。
+    case networkResumed
 }

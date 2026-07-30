@@ -22,6 +22,7 @@ struct MyTunnelApp: App {
             MainWindowView(editorBackendProvider: { [appState] in appState.editorBackend })
                 .environmentObject(appState)
                 .environmentObject(appState.viewModel)
+                .environmentObject(appState.networkStatus)
                 .frame(minWidth: 820, minHeight: 520)
                 .task { await appState.bootstrap() }
         }
@@ -33,9 +34,42 @@ struct MyTunnelApp: App {
             MenuBarContentView()
                 .environmentObject(appState)
                 .environmentObject(appState.viewModel)
+                .environmentObject(appState.networkStatus)
         } label: {
-            Image(systemName: "network")
+            // **T4.2** 状态图标：
+            //  - 有网络离线   → wifi.exclamationmark
+            //  - 有任意活动    → network.badge.shield.half.filled（绿色感）
+            //  - 有失败        → exclamationmark.triangle
+            //  - 全部空闲      → network（默认）
+            MenuBarLabel(
+                viewModel: appState.viewModel,
+                networkStatus: appState.networkStatus
+            )
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// **T4.2** 菜单栏标签 —— 观察 `viewModel.items` + 网络状态动态切换 SF Symbol。
+///
+/// **为什么单独抽 View**：`MenuBarExtra.label` 直接内联 `Image(...)` 无法响应 `ObservableObject`
+/// 的变化 —— SwiftUI 必须能在其中订阅 `@EnvironmentObject` 或 `@ObservedObject`。
+/// 抽成 View 后就能拿到 `@ObservedObject` 的重绘触发。
+private struct MenuBarLabel: View {
+    @ObservedObject var viewModel: TunnelListViewModel
+    @ObservedObject var networkStatus: NetworkStatusStore
+
+    var body: some View {
+        Image(systemName: symbol)
+    }
+
+    private var symbol: String {
+        if networkStatus.isOffline { return "wifi.exclamationmark" }
+        let items = viewModel.items
+        let hasFailed = items.contains { if case .failed = $0.state { return true } else { return false } }
+        if hasFailed { return "exclamationmark.triangle" }
+        let hasActive = items.contains { $0.state.isActive }
+        if hasActive { return "network.badge.shield.half.filled" }
+        return "network"
     }
 }

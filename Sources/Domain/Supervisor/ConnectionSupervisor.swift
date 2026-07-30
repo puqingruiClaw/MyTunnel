@@ -80,6 +80,15 @@ public actor ConnectionSupervisor {
     /// 用于区分"主动触发"vs"到点自然唤醒"，避免 retryNow 冗余进入 giveUp 分支。
     private var wokenByRetryNow: Bool = false
 
+    /// **T4.1**：若为 true，主循环因网络不可达被 `pauseForNetworkLoss()` 停下。
+    /// - `.reconnecting` 中断被视作"暂停"—— 唤醒 waker，让主循环走到顶部时看到本旗标；
+    /// - 主循环检测到本旗标后**不**继续重连，也**不**转 `.failed` —— 停在 `.reconnecting` 屏住呼吸；
+    /// - `resumeForNetworkReturn()` 清旗 + 唤醒续跑。
+    private var isPausedForNetwork: Bool = false
+
+    /// 网络恢复时的续跑 waker。pause 之后主循环停在这里等待。
+    private var networkWaker: CheckedContinuation<Void, Never>?
+
     // MARK: Init
 
     public init(
@@ -184,12 +193,49 @@ public actor ConnectionSupervisor {
         }
     }
 
+    // MARK: - Network-aware pause / resume (T4.1)
+
+    /// 网络不可达时暂停自动重连。语义：
+    /// 1. 若当前处于 `.reconnecting`，唤醒 backoff waker，让主循环走到顶端；
+    /// 2. 主循环顶端检查 `isPausedForNetwork`，若真则**停在 `networkWaker` 上**等 resume；
+    /// 3. 若当前处于 `.connecting / .connected`，不主动断连接 —— 让底层 keep-alive
+    ///    自然发现远端不可达再触发失败，此时策略走 `.retry` 后主循环会进本函数暂停点。
+    ///
+    /// **幂等**：连调两次只保留一次"暂停"语义。
+    public func pauseForNetworkLoss() {
+        guard !isPausedForNetwork else { return }
+        logger.info("network lost — pausing reconnect loop (state=\(state.label))")
+        isPausedForNetwork = true
+        // 唤醒 backoff sleep 让循环立刻走到暂停检查点
+        wakeBackoff()
+    }
+
+    /// 网络恢复时释放暂停 —— 主循环从 `networkWaker` 上继续。
+    ///
+    /// **幂等**：未暂停时调用直接返回。
+    public func resumeForNetworkReturn() {
+        guard isPausedForNetwork else { return }
+        logger.info("network back — resuming reconnect loop (state=\(state.label))")
+        isPausedForNetwork = false
+        // resume 语义：立即重连一次。清 attemptCount 让 backoff 从 base 起（用户点了"手动 retry"式体验）。
+        attemptCount = 0
+        // 唤醒暂停中的主循环
+        if let w = networkWaker {
+            networkWaker = nil
+            w.resume()
+        }
+    }
+
     // MARK: - Main run loop
 
     /// 主循环：一直尝试连接，直到 `.connected` 后停在事件监听里，
     /// 或者被 `stop()` cancel、或被策略判定 `.giveUp`。
     private func runLoop() async {
         while !Task.isCancelled {
+            // 0) T4.1 网络暂停检查点 —— 若被 pauseForNetworkLoss() 标记，先停下等 resume
+            await awaitNetworkResumeIfPaused()
+            if Task.isCancelled { return }
+
             // 1) 单次尝试
             let outcome: RunOutcome
             do {
@@ -246,9 +292,39 @@ public actor ConnectionSupervisor {
                 emit(.reconnectScheduled(attempt: attemptCount, delay: delay))
                 await sleepWithWaker(seconds: delay)
                 if Task.isCancelled { return }
+                // T4.1：backoff 结束若正好网络挂了，pauseForNetworkLoss 已经把 waker 唤了；
+                // 循环回顶后 awaitNetworkResumeIfPaused 会把我们钉住。
                 // 循环回顶继续下一次 runOnce
             }
         }
+    }
+
+    /// T4.1：主循环顶部的网络暂停等待点。
+    ///
+    /// **为什么放循环顶部**：任何 backoff 唤醒 / runOnce 抛错都会走到顶部，
+    /// 唯一保证不重复重连的位置就是这里。停留期间状态**保持不变**（通常是
+    /// `.reconnecting`），UI 侧靠 [NetworkMonitor.events](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) 单独展示"离线"提示。
+    private func awaitNetworkResumeIfPaused() async {
+        guard isPausedForNetwork else { return }
+        logger.debug("runLoop: parked at network-pause gate")
+        emit(.networkPaused)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                self.networkWaker = cont
+            }
+        } onCancel: {
+            // stop() 时 cancel task 也要唤醒等待
+            Task { [weak self] in await self?.forceReleaseNetworkWaker() }
+        }
+        emit(.networkResumed)
+        logger.debug("runLoop: released from network-pause gate")
+    }
+
+    /// 兜底：runTask 被 cancel 时也要放行 networkWaker，避免 task 悬挂。
+    private func forceReleaseNetworkWaker() {
+        guard let w = networkWaker else { return }
+        networkWaker = nil
+        w.resume()
     }
 
     /// 单次连接尝试。抛错交给 runLoop 处理策略。

@@ -110,6 +110,111 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         }
     }
 
+    // MARK: - T4.3 ProxyJump 链映射
+
+    /// 无 jumpChain：build 结果的 `jumpChain` 数组为空（对齐 [SSHConfigBuilder](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/SSHConfigBuilder.swift) 默认路径）。
+    func testBuildEmitsEmptyJumpChainWhenNoneConfigured() throws {
+        let cfg = try SSHConfigBuilder.build(
+            tunnel: makeTunnel(kind: .local, targetPort: 3306),
+            credential: passwordCred()
+        )
+        XCTAssertTrue(cfg.jumpChain.isEmpty, "无 jumpChain 时不应产生 SSHJumpHost")
+    }
+
+    /// 单跳：`orderedJumpChain=[bastion]` → build 出 `jumpChain=[SSHJumpHost(...)]`，
+    /// **跳板用户名沿用 HostAlias.user**（可以与主 credential 用户不同）；
+    /// **auth 方式复用主 credential**（同一把私钥即可覆盖 90% 场景）。
+    func testBuildMapsSingleJumpHopWithHostAliasUser() throws {
+        let host = HostAlias(hostname: "target.internal", port: 22, user: "deploy", auth: .password)
+        let bastion = HostAlias(hostname: "bastion.example", port: 2222, user: "alice", auth: .password)
+        let tunnel = Tunnel(
+            name: "via-bastion",
+            kind: .local,
+            host: host,
+            jumpChain: [bastion],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 3307,
+                                     targetHost: "mysql.internal", targetPort: 3306)]
+        )
+        let cfg = try SSHConfigBuilder.build(tunnel: tunnel, credential: passwordCred())
+        XCTAssertEqual(cfg.jumpChain.count, 1)
+        XCTAssertEqual(cfg.jumpChain[0].endpoint.host, "bastion.example")
+        XCTAssertEqual(cfg.jumpChain[0].endpoint.port, 2222)
+        // 跳板机使用 HostAlias.user（alice），而不是主 credential 的 deploy
+        if case let .password(user, _) = cfg.jumpChain[0].credential {
+            XCTAssertEqual(user, "alice", "jump host credential 用户名应改写为 HostAlias.user")
+        } else {
+            XCTFail("jump credential 应保留主 credential 的 auth 类型（password）")
+        }
+    }
+
+    /// 多跳 3 层：顺序必须与 `orderedJumpChain` 一致（客户端 → h1 → h2 → h3 → target）。
+    /// 锁定 `SSHConfigBuilder` 不会重排 hop 顺序。
+    func testBuildPreservesJumpChainOrder() throws {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .password)
+        let h1 = HostAlias(hostname: "hop1", port: 22, user: "u1", auth: .password)
+        let h2 = HostAlias(hostname: "hop2", port: 2222, user: "u2", auth: .password)
+        let h3 = HostAlias(hostname: "hop3", port: 22, user: "u3", auth: .password)
+        let tunnel = Tunnel(
+            name: "3-hops",
+            kind: .local,
+            host: host,
+            jumpChain: [h1, h2, h3],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 5432,
+                                     targetHost: "db.internal", targetPort: 5432)]
+        )
+        let cfg = try SSHConfigBuilder.build(tunnel: tunnel, credential: passwordCred())
+        XCTAssertEqual(cfg.jumpChain.map(\.endpoint.host), ["hop1", "hop2", "hop3"])
+        XCTAssertEqual(cfg.jumpChain.map(\.endpoint.port), [22, 2222, 22])
+        // 每跳的用户名分别为 u1/u2/u3
+        let users = cfg.jumpChain.map { hop -> String in
+            if case let .password(user, _) = hop.credential { return user } else { return "?" }
+        }
+        XCTAssertEqual(users, ["u1", "u2", "u3"], "jump chain 用户名应逐跳来自 HostAlias.user")
+    }
+
+    /// jumpChain 里存在非法 endpoint（hostname 空或 port 越界）→ 抛 `.invalidEndpoint`。
+    func testBuildRejectsInvalidJumpEndpoint() {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .password)
+        let badHop = HostAlias(hostname: "  ", port: 22, user: "u", auth: .password)
+        let tunnel = Tunnel(
+            name: "bad-jump",
+            kind: .local,
+            host: host,
+            jumpChain: [badHop],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 3307,
+                                     targetHost: "t", targetPort: 3306)]
+        )
+        XCTAssertThrowsError(try SSHConfigBuilder.build(tunnel: tunnel, credential: passwordCred())) { err in
+            guard case SSHConfigBuildError.invalidEndpoint = err else {
+                return XCTFail("空 hostname 的 jump host 应抛 .invalidEndpoint，实际：\(err)")
+            }
+        }
+    }
+
+    /// 私钥凭据 + 多跳：每跳的 auth 依旧是 `.privateKey`，且各自的 user 来自 HostAlias.user；
+    /// 私钥路径 / passphrase 与主 credential 保持一致（复用同一把 key）。
+    func testBuildMapsPrivateKeyCredentialAcrossJumpChain() throws {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .publicKey(passphraseInKeychain: true))
+        let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user", auth: .publicKey(passphraseInKeychain: true))
+        let tunnel = Tunnel(
+            name: "pk-jump",
+            kind: .local,
+            host: host,
+            jumpChain: [hop],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 6000,
+                                     targetHost: "svc.internal", targetPort: 8080)]
+        )
+        let cfg = try SSHConfigBuilder.build(tunnel: tunnel, credential: privateKeyCred(passphrase: "pk-secret"))
+        XCTAssertEqual(cfg.jumpChain.count, 1)
+        if case let .privateKey(user, path, pass) = cfg.jumpChain[0].credential {
+            XCTAssertEqual(user, "gw-user", "jump 用户名沿用 HostAlias.user")
+            XCTAssertEqual(path.path, "/tmp/id_ed25519", "私钥路径与主 credential 一致")
+            XCTAssertEqual(pass, "pk-secret", "passphrase 与主 credential 一致")
+        } else {
+            XCTFail("多跳应保持主 credential 的 privateKey 语义")
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeTunnel(

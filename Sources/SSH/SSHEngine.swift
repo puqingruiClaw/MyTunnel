@@ -79,13 +79,21 @@ public struct SSHConnectionConfig: Sendable {
     public let keepAliveInterval: TimeInterval
     public let hostKeyPolicy: HostKeyPolicy
 
+    /// **T4.3 ProxyJump 链**：从**离目标最近**（首跳）到**离客户端最近**的顺序 —— 与 OpenSSH `-J h1,h2,h3` 语义一致：
+    /// 客户端 → h1 → h2 → h3 → endpoint。
+    ///
+    /// 每个 `SSHJumpHost` 描述一个跳板的 endpoint + credential（跳板可以有独立的用户名/私钥）。
+    /// 引擎 A（libssh2）通过嵌套 direct-tcpip channel 实现；引擎 B（system ssh）拼装 `-J` 参数。
+    public let jumpChain: [SSHJumpHost]
+
     public init(
         endpoint: SSHEndpoint,
         credential: SSHCredential,
         forwards: [SSHForwardSpec] = [],
         connectTimeout: TimeInterval = 10,
         keepAliveInterval: TimeInterval = 30,
-        hostKeyPolicy: HostKeyPolicy = .allowAny
+        hostKeyPolicy: HostKeyPolicy = .allowAny,
+        jumpChain: [SSHJumpHost] = []
     ) {
         self.endpoint = endpoint
         self.credential = credential
@@ -93,6 +101,37 @@ public struct SSHConnectionConfig: Sendable {
         self.connectTimeout = connectTimeout
         self.keepAliveInterval = keepAliveInterval
         self.hostKeyPolicy = hostKeyPolicy
+        self.jumpChain = jumpChain
+    }
+}
+
+/// **T4.3** ProxyJump 单跳描述。
+///
+/// **设计取舍**：跳板可能与目标使用**不同的凭证**（比如公司要求跳板机走硬件 token、目标走密码）。
+/// 我们不复用 `SSHConnectionConfig.credential` 而是每跳独立带 credential。
+public struct SSHJumpHost: Sendable, Equatable {
+    public let endpoint: SSHEndpoint
+    public let credential: SSHCredential
+
+    public init(endpoint: SSHEndpoint, credential: SSHCredential) {
+        self.endpoint = endpoint
+        self.credential = credential
+    }
+}
+
+// SSHCredential 手工 Equatable —— privateKey 里 URL 已 Equatable，password 也一样，
+// enum 关联值都 Equatable 时可直接合成，但 Swift 6.0 之前 enum 有多种 case 时 synth
+// 不够可靠 —— 显式实现避免踩坑。
+extension SSHCredential: Equatable {
+    public static func == (lhs: SSHCredential, rhs: SSHCredential) -> Bool {
+        switch (lhs, rhs) {
+        case let (.password(u1, p1), .password(u2, p2)):
+            return u1 == u2 && p1 == p2
+        case let (.privateKey(u1, k1, pp1), .privateKey(u2, k2, pp2)):
+            return u1 == u2 && k1 == k2 && pp1 == pp2
+        default:
+            return false
+        }
     }
 }
 

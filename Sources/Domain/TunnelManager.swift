@@ -115,6 +115,11 @@ public actor TunnelManager {
     private let hostKeyPolicy: SSHHostKeyPolicy
     private let logger: Logger
 
+    /// **T4.1** 可选注入的网络监控。传入后 [attachNetworkMonitor()](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift)
+    /// 会启动订阅循环，把可达性变化广播给**所有** supervisor。
+    private var networkMonitor: NetworkMonitoring?
+    private var networkTask: Task<Void, Never>?
+
     // MARK: Event stream
 
     private nonisolated let eventStream: AsyncStream<TunnelManagerEvent>
@@ -158,6 +163,7 @@ public actor TunnelManager {
         // 只做同步能做的：cancel 所有转发任务并 finish 事件流。
         // supervisor.stop() 是 async 的，无法在 deinit 中调用；调用方必须显式 stopAll()。
         for task in forwarders.values { task.cancel() }
+        networkTask?.cancel()
         eventContinuation.finish()
     }
 
@@ -232,6 +238,51 @@ public actor TunnelManager {
         await withTaskGroup(of: Void.self) { group in
             for sup in supervisors.values {
                 group.addTask { await sup.stop() }
+            }
+        }
+        // T4.1：也顺带停止网络订阅循环，避免 leak
+        networkTask?.cancel()
+        networkTask = nil
+        if let m = networkMonitor {
+            await m.stop()
+        }
+        networkMonitor = nil
+    }
+
+    // MARK: - Public API · Network monitor (T4.1)
+
+    /// 注入 [NetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) 并启动订阅。事件语义：
+    /// - **不可达** → 调用所有 supervisor 的 `pauseForNetworkLoss()`；
+    /// - **恢复**   → 调用所有 supervisor 的 `resumeForNetworkReturn()`。
+    ///
+    /// **只订阅"变化"**：NWPathMonitor 启动瞬间会补一条"当前状态"事件 —— 我们
+    /// 在 monitor 内部已经做了去抖，此处直接消费。
+    ///
+    /// **重复调用**：会先 stop 旧订阅再挂新的，避免双份广播。
+    public func attachNetworkMonitor(_ monitor: NetworkMonitoring) async {
+        networkTask?.cancel()
+        if let old = networkMonitor { await old.stop() }
+        networkMonitor = monitor
+
+        let stream = monitor.events
+        networkTask = Task { [weak self] in
+            for await snap in stream {
+                await self?.handleNetworkChange(snap)
+            }
+        }
+    }
+
+    /// 分发网络变化到每个 supervisor。**注意**：这里对每个 supervisor 都 await，
+    /// 是因为 supervisor 是 actor，pause/resume 会串行执行；数量少（<20）时可忽略延迟。
+    private func handleNetworkChange(_ snap: NetworkReachability) async {
+        logger.info("network change → reachable=\(snap.isReachable) via \(snap.interfaceHint)")
+        if snap.isReachable {
+            for sup in supervisors.values {
+                await sup.resumeForNetworkReturn()
+            }
+        } else {
+            for sup in supervisors.values {
+                await sup.pauseForNetworkLoss()
             }
         }
     }

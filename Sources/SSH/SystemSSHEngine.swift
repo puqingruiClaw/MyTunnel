@@ -169,6 +169,22 @@ public final class SystemSSHEngine: SSHEngine, @unchecked Sendable {
         // 端口
         args += ["-p", String(config.endpoint.port)]
 
+        // **T4.3 ProxyJump**：非空则拼装 -J h1,h2,h3。
+        //
+        // OpenSSH `-J` 语义：`ssh -J user1@host1:port1,user2@host2:port2 target` 会依次
+        // 经过 host1、host2 到达 target。我们的 [SSHConnectionConfig.jumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift)
+        // 已经是这个顺序（首元素 = 客户端连的第一跳）。
+        //
+        // **凭证**：`-J` 参数里可以带 `user@host:port`，但**私钥**必须走 `~/.ssh/config` 的
+        // `IdentityFile` 或本进程的 `-i` —— 我们统一让所有跳板机用主 `-i`（[SSHConfigBuilder](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/SSHConfigBuilder.swift) 保证
+        // 主 credential 是 privateKey 时所有 hop 都是同一把 key）。
+        if !config.jumpChain.isEmpty {
+            let hops = config.jumpChain.map { hop in
+                "\(hop.credential.user)@\(hop.endpoint.host):\(hop.endpoint.port)"
+            }
+            args += ["-J", hops.joined(separator: ",")]
+        }
+
         // 私钥
         if case let .privateKey(_, path, _) = config.credential {
             args += ["-i", path.path]

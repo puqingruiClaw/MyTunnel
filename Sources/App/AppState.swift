@@ -29,11 +29,20 @@ public final class AppState: ObservableObject {
     /// 装配失败时的错误消息，UI 层可以展示。
     @Published public private(set) var initError: String?
 
+    /// **T4.2**：菜单栏 / 主窗口用来渲染离线横幅。由 [NetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) 更新。
+    /// **共享实例** —— 主窗口 + MenuBarExtra 都通过 `.environmentObject(networkStatus)` 引用它。
+    public let networkStatus: NetworkStatusStore = NetworkStatusStore()
+
     private let logger = Logger(label: "com.mytunnel.app.state")
 
     // 装配后填充；应用退出时用于 stopAll。
     private var manager: (any Sendable)?
     private var stopHook: (@Sendable () async -> Void)?
+
+    /// **T4.2**：持有 monitor 以便 shutdown 时显式停止。
+    private var networkMonitor: NetworkMonitoring?
+    /// 用于把 monitor 的事件桥到 `@Published isNetworkOffline`。
+    private var networkObserverTask: Task<Void, Never>?
 
     public init() {
         // 起步时给一个 no-op backend，避免视图在装配完成前崩溃。
@@ -84,6 +93,22 @@ public final class AppState: ObservableObject {
             await viewModel.bootstrap()
             self.manager = manager
             self.stopHook = { await manager.stopAll() }
+
+            // T4.2：装配网络监控 —— 与 manager 挂钩后续所有 supervisor 都自动感知网络暂停/恢复
+            let monitor = NetworkMonitor()
+            await manager.attachNetworkMonitor(monitor)
+            self.networkMonitor = monitor
+            // 桥接：把 monitor 事件转成 @Published，供 MenuBar / 主窗口用
+            let stream = monitor.events
+            self.networkObserverTask = Task { [weak self] in
+                for await snap in stream {
+                    guard let self else { return }
+                    await MainActor.run {
+                        self.networkStatus.isOffline = !snap.isReachable
+                    }
+                }
+            }
+
             self.initError = nil
         } catch {
             self.initError = "启动失败：\(error.localizedDescription)"
@@ -93,6 +118,12 @@ public final class AppState: ObservableObject {
 
     /// 应用退出时调用；确保所有 supervisor 被优雅停下。
     public func shutdown() async {
+        networkObserverTask?.cancel()
+        networkObserverTask = nil
+        if let m = networkMonitor {
+            await m.stop()
+        }
+        networkMonitor = nil
         if let hook = stopHook {
             await hook()
         }
