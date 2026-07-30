@@ -60,6 +60,11 @@ public enum HostKeyPolicy: Sendable {
     case custom(@Sendable (_ fingerprintSHA256: String, _ endpoint: SSHEndpoint) -> HostKeyDecision)
 }
 
+/// 消歧义别名：Domain 层也有一个 `HostKeyPolicy`（`enum String`，用户配置策略），
+/// 名字冲突导致 `MyTunnelSSH.HostKeyPolicy` 会被解析为模块内嵌 enum `MyTunnelSSH` 的成员而失败。
+/// Domain / UI / 其它模块跨模块引用引擎侧策略时，请用此别名。
+public typealias SSHHostKeyPolicy = HostKeyPolicy
+
 public enum HostKeyDecision: Sendable, Equatable {
     case accept
     case reject(reason: String)
