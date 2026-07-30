@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.2 完成 (2026-07-30)**：SwiftData 持久化门面落地，`swift test --disable-sandbox` 47/47 passed（2 skipped，全 9 条新增 `SwiftDataStoreTests` 全绿）
+  - [Sources/Domain/Persistence/SwiftDataStore.swift](Sources/Domain/Persistence/SwiftDataStore.swift)：`public actor SwiftDataStore` —— 用 actor 隔离所有写路径，天然串行化多个 `ConnectionSupervisor` / UI Task 的并发保存，防竞态
+  - 全 `async` API：Tunnel（create/fetch by id/fetchAll/update/delete）、HostAlias（create/fetchAll/delete）、Tag（upsert 幂等/fetch/delete）、counts 聚合；`fetchTunnels()` 默认按 `updatedAt` 降序（列表"最近使用置顶"契约）
+  - [StoreError](Sources/Domain/Persistence/SwiftDataStore.swift)：`.notFound(id:)` / `.invalidPath(URL, underlying:)` / `.persistenceFailed(operation:, underlying:)` 三态归一化，`LocalizedError.errorDescription` 中文化便于 UI 直接展示
+  - `defaultStoreURL()` 严格对齐 [DESIGN §5.2](DESIGN.md)：`~/Library/Application Support/MyTunnel/store.sqlite`；`inMemory()` 静态工厂供测试与预览
+  - **不暴露内部 `ModelContext`** —— 强制调用方走 actor 边界，否则外部代码可以绕过并发保护直接写
+  - [Tests/MyTunnelTests/SwiftDataStoreTests.swift](Tests/MyTunnelTests/SwiftDataStoreTests.swift)：9 条测试覆盖 CRUD 生命周期 / notFound 分支 / updatedAt 排序 / update 自动刷时间戳 / Tag upsert 幂等 / deleteRule .nullify 联动 / counts 聚合 / **50 并发写入串行化** / bindings 编码往返
+
+### Notes
+- **实现位置偏离 DESIGN §4.2 目录建议**：DESIGN 里 `Persistence/SwiftDataStore.swift`，实际落到 [Sources/Domain/Persistence/](Sources/Domain/Persistence/)。原因：T2.1 把 `@Model` 实体（`Tunnel/HostAlias/Tag`）放在了 `MyTunnelDomain` target，而 `MyTunnelPersistence` target 不依赖 `MyTunnelDomain`；把 Store 提到 Domain 层，既保持了 [DESIGN §4.1 分层图](DESIGN.md)"Domain 拿 Store 门面"的语义，又避免了循环依赖。`MyTunnelPersistence` target 保留给 Keychain / FileLogger 等纯基础设施设施使用。
+
+## [Previously]
+
+### Added
 - **Sprint S2 T2.1 完成 (2026-07-30)**：SwiftData 实体层落地，`swift test --disable-sandbox` 38/38 passed（2 skipped）
   - [Sources/Domain/Models/Tunnel.swift](Sources/Domain/Models/Tunnel.swift)：`@Model Tunnel`，字段与 [DESIGN §5.1](DESIGN.md) 一一对应；`kindRaw: String` + `kind: TunnelKind` 计算属性防 `RawRepresentable` 迁移坑；`bindingsData: Data` + `bindings: [ForwardBinding]` 计算属性（写路径自动刷 `updatedAt`）
   - [Sources/Domain/Models/HostAlias.swift](Sources/Domain/Models/HostAlias.swift) / [Tag.swift](Sources/Domain/Models/Tag.swift)：`@Model` 独立实体，配 `@Relationship(inverse:)` 反向 —— `HostAlias.tunnelsUsingAsHost` / `tunnelsUsingAsJump` / `Tag.tunnels`；删除规则统一 `.nullify`

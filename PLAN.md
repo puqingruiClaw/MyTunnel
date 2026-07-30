@@ -104,7 +104,7 @@
 | ID | 任务 | 估时 | 交付到 |
 | --- | --- | --- | --- |
 | T2.1 | 定义 SwiftData 实体（参考 [5.1 实体设计](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L254-L314)） | 1d | ✅ 已完成 (2026-07-30) — 落地 [Sources/Domain/Models/](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/)：[Tunnel](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) / [HostAlias](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/HostAlias.swift) / [Tag](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tag.swift) `@Model` + [TunnelValueTypes](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift)（`ForwardBinding` Codable + `ForwardBindingCodec`）+ [TunnelSchema](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelSchema.swift) 聚合；同步升 `Package.swift` `.macOS(.v14)`（SwiftData 前置）。9 条 [TunnelModelTests](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/TunnelModelTests.swift) 全绿（`swift test --disable-sandbox` 38/38，2 skipped）。**已知遗留**：`jumpChain` 顺序不稳定（SwiftData to-many 集合语义），修复方案见 [Tunnel.jumpChain 注释](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift#L25-L37)，转入 T2.3 |
-| T2.2 | 实现 `SwiftDataStore` 与最小 CRUD | 1d | [Persistence/SwiftDataStore.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Persistence/SwiftDataStore.swift) |
+| T2.2 | 实现 `SwiftDataStore` 与最小 CRUD | 1d | ✅ 已完成 (2026-07-30) — [Sources/Domain/Persistence/SwiftDataStore.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Persistence/SwiftDataStore.swift)：`public actor` 封装 `ModelContainer` + 独占 `ModelContext`，全 `async` API（`createTunnel/fetchTunnel/updateTunnel/deleteTunnel/fetchTunnels(默认 updatedAt 降序)`、`createHost/fetchHosts/deleteHost`、`upsertTag/fetchTags/deleteTag`、`counts`）；错误归一化为 [StoreError](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Persistence/SwiftDataStore.swift#L7-L26)（`.notFound / .invalidPath / .persistenceFailed`）；`defaultStoreURL()` 落在 `~/Library/Application Support/MyTunnel/store.sqlite`；`inMemory()` 工厂供测试。9 条 [SwiftDataStoreTests](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/SwiftDataStoreTests.swift) 全绿（含 50 并发写入串行化验证）；`swift test --disable-sandbox` 47/47，2 skipped |
 | T2.3 | 实现 `KeychainStore`（`kSecClassGenericPassword`） | 0.5d | [Platform/KeychainStore.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Platform/KeychainStore.swift) |
 | T2.4 | `CredentialService`（Keychain 读写 + 触发密码弹窗） | 0.5d | [Domain/CredentialService.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/Domain/CredentialService.swift) |
 | T2.5 | 抽象 `SSHEngine` 协议 & `LibSSH2Engine` 生产化 | 2d | [SSH/SSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/MyTunnel/SSH/SSHEngine.swift) |
@@ -122,7 +122,8 @@
 - ADR-001 已定型
 
 #### 风险
-- SwiftData 在 macOS 13 需回落 Core Data；如目标下沉 13，需预留 0.5d 迁移。
+- ~~SwiftData 在 macOS 13 需回落 Core Data；如目标下沉 13，需预留 0.5d 迁移。~~ **已解除 (2026-07-30, T2.1)** — Package.swift platforms 已明确锁定 `.macOS(.v14)`，同步更新 [README](/Users/puqingrui/workspace/Projects/MyTunnel/README.md#L20-L20) / [DESIGN](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L38-L38) / [§4.4 兼容表](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L96-L96)；CI runner (`macos-14`) 已与之匹配。
+- SwiftData to-many 关系（`Tunnel.jumpChain` / `Tunnel.tags`）不保证顺序稳定，顺序敏感场景（ProxyJump 链）需 T2.3 补 order 载荷或中间实体；见 [Tunnel.jumpChain](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift#L25-L37)。
 
 ---
 
