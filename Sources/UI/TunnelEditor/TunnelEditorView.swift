@@ -33,7 +33,7 @@ public struct TunnelEditorView: View {
             Form {
                 generalSection
                 connectionSection
-                localForwardSection
+                forwardSection
             }
             .formStyle(.grouped)
             .frame(minWidth: 480, minHeight: 520)
@@ -47,7 +47,21 @@ public struct TunnelEditorView: View {
         }
         .frame(minWidth: 520)
         .task { await viewModel.loadIfNeeded() }
+        .fileImporter(
+            isPresented: $showingIdentityPicker,
+            allowedContentTypes: [.data, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first { viewModel.draft.identityFile = url }
+            case .failure:
+                break
+            }
+        }
     }
+
+    @State private var showingIdentityPicker: Bool = false
 
     // MARK: Header
 
@@ -110,27 +124,89 @@ public struct TunnelEditorView: View {
                     text: $viewModel.draft.password
                 )
                 .textFieldStyle(.roundedBorder)
+            } else if viewModel.draft.auth.isPublicKey {
+                publicKeyFields
             }
         }
     }
 
-    private var localForwardSection: some View {
-        Section("Local Forward") {
-            TextField("Listen host", text: $viewModel.draft.listenHost)
+    // MARK: - Public-key sub-fields (T3.2)
+
+    private var publicKeyFields: some View {
+        Group {
+            HStack {
+                Text("Private key")
+                Spacer()
+                Text(viewModel.draft.identityFile?.lastPathComponent ?? "未选择")
+                    .foregroundStyle(viewModel.draft.identityFile == nil ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Button("Choose…") { showingIdentityPicker = true }
+            }
+            Toggle("Passphrase-protected (存 Keychain)", isOn: $viewModel.draft.usePassphrase)
+            if viewModel.draft.usePassphrase {
+                SecureField(
+                    viewModel.editingID == nil ? "Passphrase" : "Passphrase (留空 = 保持不变)",
+                    text: $viewModel.draft.passphrase
+                )
                 .textFieldStyle(.roundedBorder)
-            portField(
-                label: "Listen port (0 = random)",
-                value: $viewModel.draft.listenPort,
-                range: 0...65_535
-            )
-            TextField("Target host", text: $viewModel.draft.targetHost)
-                .textFieldStyle(.roundedBorder)
-            portField(
-                label: "Target port",
-                value: $viewModel.draft.targetPort,
-                range: 1...65_535
-            )
+            }
         }
+    }
+
+    // MARK: - Forwarding (T3.4 dynamic form)
+
+    private var forwardSection: some View {
+        Section(forwardSectionTitle) {
+            Picker("Direction", selection: $viewModel.draft.kind) {
+                Text("Local  (-L)").tag(TunnelKind.local)
+                Text("Remote (-R)").tag(TunnelKind.remote)
+                Text("Dynamic (SOCKS5)").tag(TunnelKind.dynamic)
+            }
+            .pickerStyle(.segmented)
+
+            TextField(listenHostPlaceholder, text: $viewModel.draft.listenHost)
+                .textFieldStyle(.roundedBorder)
+            portField(
+                label: listenPortLabel,
+                value: $viewModel.draft.listenPort,
+                range: listenPortRange
+            )
+
+            if viewModel.draft.kind != .dynamic {
+                TextField("Target host (远端可达)", text: $viewModel.draft.targetHost)
+                    .textFieldStyle(.roundedBorder)
+                portField(
+                    label: "Target port",
+                    value: $viewModel.draft.targetPort,
+                    range: 1...65_535
+                )
+            }
+        }
+    }
+
+    private var forwardSectionTitle: String {
+        switch viewModel.draft.kind {
+        case .local: return "Local Forward (-L)"
+        case .remote: return "Remote Forward (-R)"
+        case .dynamic: return "Dynamic Forward (-D, SOCKS5)"
+        }
+    }
+
+    private var listenHostPlaceholder: String {
+        switch viewModel.draft.kind {
+        case .local, .dynamic: return "Listen host (本地)"
+        case .remote: return "Listen host (远端 bind，空 = *)"
+        }
+    }
+
+    private var listenPortLabel: String {
+        // dynamic 必填端口；local/remote 允许 0 = 随机 / 由服务端分配。
+        (viewModel.draft.kind == .dynamic) ? "Listen port" : "Listen port (0 = random)"
+    }
+
+    private var listenPortRange: ClosedRange<Int> {
+        (viewModel.draft.kind == .dynamic) ? 1...65_535 : 0...65_535
     }
 
     // MARK: Footer

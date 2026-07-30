@@ -78,13 +78,58 @@ final class TunnelEditorViewModelTests: XCTestCase {
         let cases: [TunnelEditorError] = [
             .nameEmpty, .hostnameEmpty, .userEmpty, .hostPortInvalid(0),
             .listenHostEmpty, .listenPortInvalid(0), .targetHostEmpty, .targetPortInvalid(0),
-            .passwordRequired
+            .passwordRequired, .identityFileRequired
         ]
         for c in cases {
             XCTAssertNotNil(c.field, "\(c) 应能映射到具体字段")
         }
         XCTAssertNil(TunnelEditorError.persistenceFailed("x").field,
                      "持久化错误没有明确字段归属")
+    }
+
+    // MARK: - T3.4 Dynamic form validation
+
+    func testValidationSkipsTargetForDynamicKind() {
+        var draft = validDraft()
+        draft.kind = .dynamic
+        draft.targetHost = ""
+        draft.targetPort = 0
+        XCTAssertNil(TunnelEditorViewModel.validate(draft: draft),
+                     "dynamic 转发忽略 target 字段")
+    }
+
+    func testValidationRequiresPositiveListenPortForDynamicKind() {
+        var draft = validDraft()
+        draft.kind = .dynamic
+        draft.listenPort = 0
+        XCTAssertEqual(TunnelEditorViewModel.validate(draft: draft),
+                       .listenPortInvalid(0),
+                       "dynamic (SOCKS5) 出口需要固定端口，不能是 0")
+    }
+
+    func testValidationRemoteKindStillRequiresTarget() {
+        var draft = validDraft()
+        draft.kind = .remote
+        draft.targetHost = ""
+        XCTAssertEqual(TunnelEditorViewModel.validate(draft: draft), .targetHostEmpty)
+    }
+
+    // MARK: - T3.2 Public-key validation
+
+    func testValidationRejectsPublicKeyWithoutIdentityFile() {
+        var draft = validDraft()
+        draft.auth = .publicKey(passphraseInKeychain: false)
+        draft.identityFile = nil
+        XCTAssertEqual(TunnelEditorViewModel.validate(draft: draft), .identityFileRequired)
+    }
+
+    func testValidationAcceptsPublicKeyWithIdentityFile() {
+        var draft = validDraft()
+        draft.auth = .publicKey(passphraseInKeychain: true)
+        draft.identityFile = URL(fileURLWithPath: "/tmp/id_ed25519")
+        draft.usePassphrase = true
+        draft.passphrase = "hunter2"
+        XCTAssertNil(TunnelEditorViewModel.validate(draft: draft))
     }
 
     // MARK: - Save · new
@@ -171,6 +216,10 @@ final class TunnelEditorViewModelTests: XCTestCase {
             user: "deploy",
             auth: .password,
             password: "",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
             listenHost: "127.0.0.1",
             listenPort: 3307,
             targetHost: "mysql.internal",
@@ -189,6 +238,10 @@ final class TunnelEditorViewModelTests: XCTestCase {
             user: "deploy",
             auth: .password,
             password: "",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
             listenHost: "127.0.0.1",
             listenPort: 3307,
             targetHost: "mysql.internal",

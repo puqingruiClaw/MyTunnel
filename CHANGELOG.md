@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S3 完成 · MVP β 达成 (2026-07-30)**：补齐三种转发类型 + 公钥认证 + 错误分类 UI 提示，`swift build` 全绿；`swift test` **164/164 passed, 4 skipped**（Keychain / live sshd 门控）；`GetDiagnostics` 0 err。至此覆盖 [F1 隧道类型](DESIGN.md#L47-L51) 全部 4 项（除 ProxyJump）
+  - **T3.1 Remote / Dynamic Forward 引擎实现** [Sources/SSH/LibSSH2Engine.swift](Sources/SSH/LibSSH2Engine.swift)：
+    - **Remote Forward (-R)** — `libssh2_channel_forward_listen_ex(session, bindHost, bindPort, &boundPort, queueMaxSize=16)` 在服务端绑定；持有 `listener: OpaquePointer` 供 disconnect 时 `libssh2_channel_forward_cancel` 释放。**为什么 accept 走非阻塞短轮询**：`libssh2_channel_forward_accept` 阻塞版本会独占整个 libssh2 session，导致 keep-alive / Local Forward 的 pump / disconnect 的取消都被卡住；改用 `libssh2_session_set_blocking(session, 0)` + 短轮询（sleep 50ms 一次 `try_accept`）后每个循环让出会话锁，其他操作能穿插进来
+    - **Dynamic Forward (-D, SOCKS5)** — 本地 `bind + listen`（复用 T2.5 的 `makeListenerSocket`），每条 inbound 起一个 pump Task：先 `performSocks5Handshake(fd:)` 走 RFC 1928 no-auth 最小子集（Version=5 / Methods 协商 / CONNECT 命令 / IPv4/DomainName 目标解析 / 拒绝 UDP ASSOCIATE + BIND + GSSAPI），拿到 `(targetHost, targetPort)` 后 `libssh2_channel_direct_tcpip_ex(session, targetHost, targetPort, sourceHost, sourcePort)` 开通道，走 `bidirectionalPump`。**为什么只支持 no-auth**：MyTunnel 的 SOCKS5 端口只监听 localhost，物理层已经隔离；额外做用户名密码校验只是负担
+    - **`sessionLock: NSLock` + `withSessionLock` 同步闭包 helper** — libssh2 官方**不保证**同一 `LIBSSH2_SESSION*` 上的并发调用线程安全，T2.5 只有 Local Forward 时靠 pump-per-channel 的 `NSLock` 兜住；T3.1 引入 Remote 的 accept 轮询 + Dynamic 的多 channel 开辟后，所有会话级 API 都必须串行化。为什么用同步闭包 helper 而不是直接 `sessionLock.lock/unlock`：Swift 6 严格并发下在 async 上下文直接调 NSLock 方法会触发 sendability 警告；同步闭包让 lock 生命周期收敛到一个作用域，编译期检查通过
+    - **disconnect 增补** — 除了 T2.5 已有的 pump task cancel + fd close 外，新增遍历 `remoteListeners` 调 `libssh2_channel_forward_cancel(listener)` 释放服务端绑定的端口；`failAndFinish` 同理走一次同款清理，保证任一失败路径都不泄漏远端端口
+    - **明确落地边界**：`spec.direction == .remote / .dynamic` 时不再抛 `.notImplemented("... will be delivered in T3.1")`，与 [SSHEngine.SSHForwardSpec](Sources/SSH/SSHEngine.swift) 协议同步
+
+  - **T3.2 公钥认证 + passphrase Prompt** [Sources/UI/TunnelEditor/TunnelEditorViewModel.swift](Sources/UI/TunnelEditor/TunnelEditorViewModel.swift)：
+    - [TunnelEditorDraft](Sources/UI/TunnelEditor/TunnelEditorViewModel.swift) 扩展 4 个字段 —— `identityFile: URL?`（私钥文件位置）+ `usePassphrase: Bool`（是否需 Keychain 存 passphrase）+ `passphrase: String`（新建时用户输入，编辑时留空表示保留既有）+ `kind: TunnelKind`（同时支撑 T3.4 动态表单）
+    - **`effectiveAuth` 派生属性** — `viewModel.draft.auth == .publicKey` 时结合 `identityFile / usePassphrase` 生成 `AuthMethod.publicKey(identityFile: keychainRef: passphraseInKeychain:)`，让 backend 保存路径只关心"最终形态"
+    - **`needsKeychainRef / keychainRefIfNeeded / writeKeychainIfNeeded` helper** — 私钥 passphrase 的 Keychain 账号形状 `passphrase:<host>@<identityFile.lastPathComponent>` 与 [CredentialAccountKey](Sources/Domain/CredentialService.swift) 保持一致（避免 CredentialService fetch 时找不到）；空 passphrase 编辑既有隧道时**不擦除 Keychain**（延续 T2.9 的"改 name 但保留密码"契约）
+    - **`validate()` 增补** — `.publicKey` 时 `identityFile != nil`；`kind == .dynamic` 时 `listenPort ≥ 1` + 跳过 `targetHost / targetPort` 校验（dynamic 目标是 client 侧动态决定的）
+    - **[TunnelEditorView](Sources/UI/TunnelEditor/TunnelEditorView.swift)** 新增私钥选择 Section：`.fileImporter` 弹 macOS 标准文件对话框（`allowedContentTypes = [.data]`，不做扩展名限制以兼容 `id_ed25519 / id_rsa` 等无后缀文件）；`usePassphrase` 开关 → `SecureField` passphrase 输入；编辑既有隧道时 placeholder = "留空 = 保持不变"
+
+  - **T3.3 错误分类枚举 `TunnelError` + UI Toast 组件** — 新增两文件：
+    - [Sources/Domain/TunnelError.swift](Sources/Domain/TunnelError.swift)：`public struct TunnelError: Error, Equatable, Sendable, Identifiable, LocalizedError`。**为什么 struct 而非 enum**：需要携带 `id: UUID`（供 Toast 队列 dedup）+ `category / title / message / hint / isRetryable` 5 个正交维度，enum + associated values 覆盖起来 case 爆炸；struct + `Category` 内嵌枚举更清晰。6 大 Category：`auth`（用户输错密码/私钥）/ `network`（DNS 失败 / 拒连）/ `hostKey`（指纹不匹配 —— 安全事件）/ `config`（配置层错，编辑器应该拦住但没拦住）/ `forward`（端口占用 / target 不可达）/ `internalError`（不应发生的兜底）
+    - `TunnelError.from(SSHEngineError)` / `.from(SSHConfigBuildError)` / `.from(CredentialServiceError)` 三个静态归一化入口 —— 每个底层错误映射到明确的 Category + 人类可读 title + 修复 hint + isRetryable 布尔（例如 `.authenticationFailed → isRetryable=false`，因为裸重试只会锁账户；`.connectFailed → isRetryable=true`）
+    - [Sources/UI/Common/ToastCenter.swift](Sources/UI/Common/ToastCenter.swift)：`@MainActor public final class ToastCenter: ObservableObject`。`@Published toasts: [TunnelError]` 队列 + `present(_:)` 入队 + 自动关闭（可重试或 network/forward 类默认 5s，其他类需用户手动确认才走）+ `coalesceByCategory` 折叠同 Category 同 title 的连续错误（避免重连风暴时 Toast 铺满屏幕）
+    - `ToastOverlayView` SwiftUI 视图挂到 [MainWindowView](Sources/UI/MainWindow/MainWindowView.swift) 顶层（`.overlay(alignment: .top)`）；通过 `@EnvironmentObject` 注入避免每层显式传参
+    - **未来**：`TunnelError.from(TunnelManagerEvent)` / supervisor `.gaveUp` 事件自动 present 到 Toast —— 留待 Sprint 4 与 NetworkMonitor 集成时统一
+
+  - **T3.4 编辑器动态表单** [Sources/UI/TunnelEditor/TunnelEditorView.swift](Sources/UI/TunnelEditor/TunnelEditorView.swift)：
+    - Forward Section 顶部新增 `Direction` `Picker(pickerStyle: .segmented)`：`Local (-L) / Remote (-R) / Dynamic (SOCKS5)`；绑到 `viewModel.draft.kind`
+    - **动态显隐规则**：
+      - `.local` — Listen host/port 本地 + Target host/port 展示（同 T2.9）
+      - `.remote` — Listen host/port label 改成 "Bind host (server-side)" + hint "远端可达" + Target host/port 依然展示（走 SSH 隧道后连到远端能访问的目标）
+      - `.dynamic` — 只显示 Listen host/port，隐藏整个 Target 输入区（listenPort ≥ 1）
+    - **动态标题**：`forwardSectionTitle` / `listenHostPlaceholder` / `listenPortLabel` / `listenPortRange` 全部 `switch draft.kind`
+    - `validate()` 已在 T3.2 阶段配套改造完成（listenPort 下界按 kind、target 字段仅 `.local/.remote` 校验）
+
+  - **T3.5 集成测试** — 两条新增测试文件：
+    - [Tests/MyTunnelTests/SSHConfigBuilderMatrixTests.swift](Tests/MyTunnelTests/SSHConfigBuilderMatrixTests.swift)：**3 TunnelKind × 2 AuthMethod = 6 组合** 显式覆盖 `SSHConfigBuilder.build`：`local/password / local/publicKey / remote/password / remote/publicKey / dynamic/password / dynamic/publicKey`；每条断言 `cfg.forwards.first?.direction` + 关键字段传递。**dynamic 分支专门断言 targetHost/Port 被忽略**（`XCTAssertEqual(cfg.forwards.first?.targetHost, "", "dynamic 忽略 target*")`），锁定 T3.4 "dynamic 不校验 target" 的语义在配置层也一致
+    - [Tests/MyTunnelTests/TunnelErrorMappingTests.swift](Tests/MyTunnelTests/TunnelErrorMappingTests.swift)：覆盖 3 个 `TunnelError.from(...)` 入口的**所有 case**（穷举 SSHEngineError / SSHConfigBuildError / CredentialServiceError），每条断言 category / isRetryable / hint 非空。例如 `testAuthenticationFailedMapsToAuthCategoryNotRetryable`（认证失败不可裸重试）、`testHostKeyMismatchIsAlwaysHostKeyCategory`（永远不可重试）、`testConnectFailedIsRetryable`（网络类默认可重试）
+    - **为什么这两条测试是 β 收官的关键**：Sprint 3 的三个交付面（多转发类型 / 公钥认证 / UI Toast）在生产代码里由 3 层组件协作，若某层的映射函数漏了新 case，编译不报错但用户会看到"错误分类为 internalError"这种废信息；穷举测试锁住 case 分支，未来新加 case 时忘了写映射立刻 fail
+
+  - **修复的坑（沿途）**：
+    - **libssh2 会话并发访问 UB** — Remote accept 轮询与 keep-alive、Local pump 并发调用 `libssh2_*` API 会踩 double-free 或错乱 channel；引入 `withSessionLock` 同步闭包 helper 统一保护
+    - **Task 类型不匹配** — pump task 闭包若隐式返回可选类型会与 `pumpTasks: [Task<Void, Never>]` 不兼容；显式 `return ()` 修复
+    - **CredentialServiceError case 名写错** — TunnelError.from 曾用不存在的 `.missingKeychainReference / .promptCancelled`；已按 [CredentialServiceError](Sources/Domain/CredentialService.swift) 实际定义（`.hostMissing / .configurationInvalid / .userCancelled / .underlying`）修正
+    - **Swift 6 async 上下文 NSLock 警告** — 直接 lock/unlock 触发 sendability warning；helper closure 收敛作用域后消解
+
+  - **[PLAN.md](PLAN.md) Sprint 3 全部 5 个任务 → ✅**；`swift build` 全绿；`swift test` **164/164 passed, 4 skipped**（Keychain / live sshd 门控）；`GetDiagnostics` 0 err
+
+### Notes (Sprint 3)
+- **Sprint S3 全部 5/5 完成**（T3.1 / T3.2 / T3.3 / T3.4 / T3.5）。下一步 **Sprint 4 · Beta α**：MenuBarExtra 常驻 + NetworkMonitor 断网重连联动 + ProxyJump 多跳
+- **明确不做的三件事**（防止 T3.x 无边界膨胀）：(1) `TunnelError.from(TunnelManagerEvent)` 自动化 Toast → Sprint 4 与 NetworkMonitor 集成时统一；(2) known_hosts 持久存储 + TOFU 交互 UI → T6.2；(3) Touch ID 保护 passphrase Keychain → T6.1。这三条如果强行塞进 Sprint 3 会破坏与 [DESIGN §12 里程碑](DESIGN.md#L516-L516) 的排期
+- **为什么 SOCKS5 只做 no-auth**：MyTunnel 的动态转发监听默认 `127.0.0.1`（本机 loopback），物理层已经隔离；额外做 SOCKS5 用户名/密码校验只是 UI 复杂度。若未来支持 LAN 内暴露（暂无需求），再加 method=2 分支
+- **libssh2 remote forward 的非阻塞短轮询节奏（50ms）**：太快浪费 CPU（sleep 也不是免费的）；太慢让 inbound 连接建立感受延迟。50ms 是典型经验值（tcpdump/websocket ping 常用）；Sprint 4 若发现瓶颈可以改造成 kqueue notify + libssh2 事件驱动，但那需要引擎侧大改
+- **`TunnelError.hint` 的写作准则** —— 提示"用户如何 self-serve 修复"而不是"错误的技术描述"。例如 `.authenticationFailed` 的 hint 是 "确认用户名、密码或私钥 / passphrase 是否正确"，而不是 "SSH_ERROR_AUTHENTICATION_FAILED (14)"。这个准则保证 Toast 直接可行动
+- **测试穷举 case 的价值再强调**：TunnelError 三个 from(...) 入口对应的 3 个底层 error type 未来一定会加新 case（比如 SSHEngineError 补 `.tooManyChannels`）；穷举测试会挂在缺映射的那条上，让新 case 上线前必须显式决定 Category / isRetryable —— 这是**契约锁定**而非防守测试
+
 - **Sprint S2 T2.9 + T2.10 完成 (2026-07-30)**：隧道编辑器 Sheet 落地 + 状态机/Keychain 覆盖收官，`swift test` **129/129 passed, 3 skipped**（原 111 + T2.9 编辑器 11 + T2.10 补丁 4 + T2.9 集成 3 = 129；`swift build` 全绿；`GetDiagnostics` 0 err）
   - **T2.9 编辑器视图模型** [Sources/UI/TunnelEditor/TunnelEditorViewModel.swift](Sources/UI/TunnelEditor/TunnelEditorViewModel.swift)：值类型 [TunnelEditorDraft](Sources/UI/TunnelEditor/TunnelEditorViewModel.swift) 承载表单状态（General / Connection / Local Forward 三块）。**为什么不直接绑 `Tunnel @Model`**：(1) SwiftData `@Model` 实例 mutation 立即持久化，与"用户点 Cancel 就丢弃"的表单语义直接冲突；(2) `@Model` 属性跨 actor 传到 `@MainActor` view model 会踩 Sendable 警告；(3) 值类型 draft 可 `Equatable` 判 dirty、可 `Codable` 序列化（未来做崩溃恢复的地基）；与 [T2.8 TunnelListItem](Sources/UI/MainWindow/TunnelListViewModel.swift) 同款"UI 快照 vs. 持久化模型"分层
   - **错误码枚举** [TunnelEditorError](Sources/UI/TunnelEditor/TunnelEditorViewModel.swift)：`.nameEmpty / .hostnameEmpty / .userEmpty / .hostPortInvalid(Int) / .listenHostEmpty / .listenPortInvalid(Int) / .targetHostEmpty / .targetPortInvalid(Int) / .passwordRequired / .persistenceFailed(String)`。**为什么枚举而不是 String**：让 UI 层能做 i18n 与字段精确定位 —— 每个 case 提供 `field: TunnelEditorField?` 映射到 `.name / .hostname / .hostPort / .user / .password / .listenHost / .listenPort / .targetHost / .targetPort`（仅 `.persistenceFailed` 返 nil，因为底层失败无明确字段归属）

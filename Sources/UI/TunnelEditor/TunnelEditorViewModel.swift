@@ -37,7 +37,21 @@ public struct TunnelEditorDraft: Equatable, Sendable {
     /// 编辑既有隧道时**永远为空**：Keychain 只读，UI 无需回显（`nil` = 保持原值）。
     public var password: String
 
-    // MARK: Local Forward binding
+    // MARK: Public-key auth (T3.2)
+    /// 私钥文件绝对路径。仅在 `auth == .publicKey` 时有意义；`.password` 场景保留空 URL 以简化 Codable。
+    /// **为什么用 URL?**：SwiftUI 的 `.fileImporter` 直接给出 `URL`，落地时可以直接存
+    /// [HostAlias.identityFile](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/HostAlias.swift)（也是 `URL?`）。
+    public var identityFile: URL?
+    /// 私钥是否用 passphrase 保护 —— 勾选后编辑框才显现。语义与
+    /// [AuthMethod.publicKey(passphraseInKeychain:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift) 的关联值同源。
+    public var usePassphrase: Bool
+    /// 私钥 passphrase。与 password 同样规则：编辑既有隧道时空 = 保持不变。
+    public var passphrase: String
+
+    // MARK: Kind + Local Forward binding (T3.4)
+    /// 隧道方向，与 [TunnelKind](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift) 一一对应。
+    /// `.dynamic` 时 targetHost/targetPort 忽略（SOCKS5 出口不需要 target）。
+    public var kind: TunnelKind
     public var listenHost: String
     public var listenPort: Int
     public var targetHost: String
@@ -53,6 +67,10 @@ public struct TunnelEditorDraft: Equatable, Sendable {
         user: "",
         auth: .password,
         password: "",
+        identityFile: nil,
+        usePassphrase: false,
+        passphrase: "",
+        kind: .local,
         listenHost: "127.0.0.1",
         listenPort: 0,
         targetHost: "",
@@ -73,6 +91,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
     case targetHostEmpty
     case targetPortInvalid(Int)
     case passwordRequired
+    case identityFileRequired
     /// 底层 store / keychain 抛错。
     case persistenceFailed(String)
 
@@ -87,6 +106,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
         case .targetHostEmpty: return "请输入目标主机"
         case .targetPortInvalid(let p): return "目标端口不合法：\(p)（应为 1..65535）"
         case .passwordRequired: return "使用密码认证时必须输入密码"
+        case .identityFileRequired: return "使用公钥认证时必须选择私钥文件"
         case .persistenceFailed(let msg): return "保存失败：\(msg)"
         }
     }
@@ -103,13 +123,14 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
         case .targetHostEmpty: return .targetHost
         case .targetPortInvalid: return .targetPort
         case .passwordRequired: return .password
+        case .identityFileRequired: return .identityFile
         case .persistenceFailed: return nil
         }
     }
 }
 
 public enum TunnelEditorField: String, Sendable {
-    case name, hostname, hostPort, user, password
+    case name, hostname, hostPort, user, password, identityFile
     case listenHost, listenPort, targetHost, targetPort
 }
 
@@ -147,17 +168,19 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
     }
 
     public func saveNew(draft: TunnelEditorDraft) async throws -> UUID {
-        let keychainRef: String? = (draft.auth == .password) ? Self.makeKeychainRef(draft: draft) : nil
+        let effectiveAuth = Self.effectiveAuth(from: draft)
+        let keychainRef: String? = Self.keychainRefIfNeeded(auth: effectiveAuth, draft: draft)
         let host = HostAlias(
             hostname: draft.hostname,
             port: draft.hostPort,
             user: draft.user,
-            auth: draft.auth,
-            keychainRef: keychainRef
+            auth: effectiveAuth,
+            keychainRef: keychainRef,
+            identityFile: (effectiveAuth.isPublicKey ? draft.identityFile : nil)
         )
         let tunnel = Tunnel(
             name: draft.name,
-            kind: .local,
+            kind: draft.kind,
             host: host,
             bindings: [Self.makeBinding(from: draft)],
             autoStart: draft.autoStart,
@@ -169,21 +192,22 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
         } catch {
             throw TunnelEditorError.persistenceFailed(error.localizedDescription)
         }
-        if draft.auth == .password, !draft.password.isEmpty, let ref = keychainRef {
-            do {
-                try keychain.setString(draft.password, account: ref)
-            } catch {
-                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
-            }
-        }
+        try Self.writeKeychainIfNeeded(
+            auth: effectiveAuth,
+            draft: draft,
+            keychainRef: keychainRef,
+            keychain: keychain
+        )
         return tunnel.id
     }
 
     public func saveExisting(id: UUID, draft: TunnelEditorDraft) async throws {
+        let effectiveAuth = Self.effectiveAuth(from: draft)
         var refForKeychainWrite: String?
         do {
             try await store.updateTunnel(id: id) { t in
                 t.name = draft.name
+                t.kind = draft.kind
                 t.autoStart = draft.autoStart
                 t.autoReconnect = draft.autoReconnect
                 t.maxRetries = draft.maxRetries
@@ -192,25 +216,28 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                     host.hostname = draft.hostname
                     host.port = draft.hostPort
                     host.user = draft.user
-                    host.auth = draft.auth
-                    if draft.auth == .password {
+                    host.auth = effectiveAuth
+                    host.identityFile = effectiveAuth.isPublicKey ? draft.identityFile : nil
+                    if Self.needsKeychainRef(auth: effectiveAuth) {
                         if host.keychainRef == nil {
                             host.keychainRef = Self.makeKeychainRef(draft: draft)
                         }
                         refForKeychainWrite = host.keychainRef
+                    } else {
+                        // 切成 agent / keyboardInteractive / publicKey(无 passphrase) 时清 ref
+                        host.keychainRef = nil
                     }
                 }
             }
         } catch {
             throw TunnelEditorError.persistenceFailed(error.localizedDescription)
         }
-        if draft.auth == .password, !draft.password.isEmpty, let ref = refForKeychainWrite {
-            do {
-                try keychain.setString(draft.password, account: ref)
-            } catch {
-                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
-            }
-        }
+        try Self.writeKeychainIfNeeded(
+            auth: effectiveAuth,
+            draft: draft,
+            keychainRef: refForKeychainWrite,
+            keychain: keychain
+        )
     }
 
     public func loadExisting(id: UUID) async throws -> TunnelEditorDraft {
@@ -218,6 +245,9 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
             let t = try await store.fetchTunnel(id: id)
             let host = t.host
             let first = t.bindings.first
+            let auth = host?.auth ?? .password
+            let usePassphrase: Bool
+            if case .publicKey(let inKeychain) = auth { usePassphrase = inKeychain } else { usePassphrase = false }
             return TunnelEditorDraft(
                 name: t.name,
                 autoStart: t.autoStart,
@@ -226,8 +256,12 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                 hostname: host?.hostname ?? "",
                 hostPort: host?.port ?? 22,
                 user: host?.user ?? "",
-                auth: host?.auth ?? .password,
-                password: "", // 密码永远不回显
+                auth: auth,
+                password: "", // 密码 / passphrase 永远不回显
+                identityFile: host?.identityFile,
+                usePassphrase: usePassphrase,
+                passphrase: "",
+                kind: t.kind,
                 listenHost: first?.listenHost ?? "127.0.0.1",
                 listenPort: first?.listenPort ?? 0,
                 targetHost: first?.targetHost ?? "",
@@ -242,9 +276,61 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
         ForwardBinding(
             listenHost: draft.listenHost,
             listenPort: draft.listenPort,
-            targetHost: draft.targetHost,
-            targetPort: draft.targetPort
+            targetHost: (draft.kind == .dynamic) ? "" : draft.targetHost,
+            targetPort: (draft.kind == .dynamic) ? 0 : draft.targetPort
         )
+    }
+
+    /// UI 侧 `AuthMethod` 语义标准化：把 `.publicKey` 关联值与 `usePassphrase` 勾选状态对齐。
+    /// - `auth == .publicKey(...)` 时用 draft.usePassphrase 决定关联值；
+    /// - 其他情况原样返回。
+    static func effectiveAuth(from draft: TunnelEditorDraft) -> AuthMethod {
+        if case .publicKey = draft.auth {
+            return .publicKey(passphraseInKeychain: draft.usePassphrase)
+        }
+        return draft.auth
+    }
+
+    /// 只有 password / publicKey+passphraseInKeychain 需要 Keychain 引用。
+    static func needsKeychainRef(auth: AuthMethod) -> Bool {
+        switch auth {
+        case .password: return true
+        case .publicKey(let inKeychain): return inKeychain
+        case .agent, .keyboardInteractive: return false
+        }
+    }
+
+    static func keychainRefIfNeeded(auth: AuthMethod, draft: TunnelEditorDraft) -> String? {
+        needsKeychainRef(auth: auth) ? makeKeychainRef(draft: draft) : nil
+    }
+
+    /// 写 Keychain：password 走 `ssh:` 前缀 account；publicKey+passphrase 走 `passphrase:` 前缀 account。
+    /// **空输入不写入** —— 与 `loadExisting` "密码永不回显、空 = 保持原值" 语义对偶。
+    static func writeKeychainIfNeeded(
+        auth: AuthMethod,
+        draft: TunnelEditorDraft,
+        keychainRef: String?,
+        keychain: KeychainStore
+    ) throws {
+        switch auth {
+        case .password:
+            guard !draft.password.isEmpty, let ref = keychainRef else { return }
+            do {
+                try keychain.setString(draft.password, account: ref)
+            } catch {
+                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
+            }
+        case .publicKey(let inKeychain):
+            guard inKeychain, !draft.passphrase.isEmpty, let ref = keychainRef else { return }
+            let account = CredentialAccountKey.passphrase(host: draft.hostname, ref: ref)
+            do {
+                try keychain.setString(draft.passphrase, account: account)
+            } catch {
+                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
+            }
+        case .agent, .keyboardInteractive:
+            return
+        }
     }
 
     /// 与 [CredentialAccountKey](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/CredentialService.swift) 保持形状：`ssh:<user>@<host>:<port>`。
@@ -336,18 +422,29 @@ public final class TunnelEditorViewModel: ObservableObject {
         if draft.user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .userEmpty
         }
+        // Auth-specific
+        if case .publicKey = draft.auth {
+            if draft.identityFile == nil {
+                return .identityFileRequired
+            }
+        }
         if draft.listenHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .listenHostEmpty
         }
         // 0 = OS 分配随机端口（与 [ForwardBinding.listenPort](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift#L48-L49) 语义一致）
-        if !(0...65_535).contains(draft.listenPort) {
+        //   dynamic (SOCKS5) 场景需要固定端口 —— listenPort 必须 > 0（与 [SSHConfigBuilder](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/SSHConfigBuilder.swift) 一致）。
+        let listenLower = (draft.kind == .dynamic) ? 1 : 0
+        if !(listenLower...65_535).contains(draft.listenPort) {
             return .listenPortInvalid(draft.listenPort)
         }
-        if draft.targetHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .targetHostEmpty
-        }
-        if !(1...65_535).contains(draft.targetPort) {
-            return .targetPortInvalid(draft.targetPort)
+        // dynamic 隐藏 target 字段 —— 不校验；local/remote 走原有规则。
+        if draft.kind != .dynamic {
+            if draft.targetHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .targetHostEmpty
+            }
+            if !(1...65_535).contains(draft.targetPort) {
+                return .targetPortInvalid(draft.targetPort)
+            }
         }
         return nil
     }

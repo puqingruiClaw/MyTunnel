@@ -13,6 +13,8 @@ import MyTunnelDomain
 /// - 电源按钮：调用 `viewModel.toggle(tunnelID:)`，语义见 [TunnelListViewModel.toggle](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListViewModel.swift)。
 public struct TunnelListView: View {
     @EnvironmentObject private var viewModel: TunnelListViewModel
+    /// **T3.3**：Toast overlay 全局注入。列表 view 只负责把 view model 的错误流转发过去。
+    @EnvironmentObject private var toasts: ToastCenter
     /// 编辑器后端由 [AppState](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppState.swift) 装配；bootstrap 完成前是 nil，届时禁用 New/Edit。
     ///
     /// 用可选闭包解耦：view 层不直接引用 `AppState`，测试可以只注入这个闭包。
@@ -52,6 +54,12 @@ public struct TunnelListView: View {
         }
         .frame(minWidth: 360)
         .task { await viewModel.bootstrap() }
+        // 桥：view model 的结构化错误 → ToastCenter。设 nil 就跳过，避免自 dismiss 时死循环。
+        .onChange(of: viewModel.lastToastError) { _, newValue in
+            guard let err = newValue else { return }
+            toasts.present(err)
+            viewModel.lastToastError = nil
+        }
         .sheet(item: $editorTarget) { target in
             editorSheet(for: target)
         }

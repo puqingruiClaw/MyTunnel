@@ -33,6 +33,14 @@ public enum AuthMethod: Codable, Sendable, Equatable {
     case keyboardInteractive
 }
 
+public extension AuthMethod {
+    /// `true` iff `.publicKey(...)`。UI 与 backend 层做字段显隐时避免重复展开。
+    var isPublicKey: Bool {
+        if case .publicKey = self { return true }
+        return false
+    }
+}
+
 // MARK: - ForwardBinding
 
 /// 单条端口转发规则（值类型 / Codable）。

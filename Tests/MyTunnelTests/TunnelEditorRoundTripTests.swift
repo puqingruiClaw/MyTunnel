@@ -57,6 +57,10 @@ final class TunnelEditorRoundTripTests: XCTestCase {
             user: "deploy",
             auth: .password,
             password: "s3cret",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
             listenHost: "127.0.0.1",
             listenPort: 3307,
             targetHost: "mysql.internal",
@@ -102,6 +106,10 @@ final class TunnelEditorRoundTripTests: XCTestCase {
             user: "deploy",
             auth: .password,
             password: "pw-v1",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
             listenHost: "127.0.0.1",
             listenPort: 3307,
             targetHost: "mysql.internal",
@@ -144,6 +152,10 @@ final class TunnelEditorRoundTripTests: XCTestCase {
             user: "deploy",
             auth: .password,
             password: "keep-me",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
             listenHost: "127.0.0.1",
             listenPort: 3307,
             targetHost: "mysql.internal",
@@ -159,5 +171,82 @@ final class TunnelEditorRoundTripTests: XCTestCase {
         let account = "ssh:deploy@bastion.prod:22"
         XCTAssertEqual(try keychain.getString(account: account), "keep-me",
                        "编辑时留空密码不应擦除既存 Keychain item")
+    }
+
+    // MARK: - T3.2 Public-key + passphrase 集成
+
+    /// 编辑器保存 `.publicKey(passphraseInKeychain: true)` 时，应把 passphrase 写入
+    /// `passphrase:<host>@<ref>` 而非 `ssh:` 前缀 —— 与 [CredentialAccountKey](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/CredentialService.swift) 契约一致。
+    func testSaveNewPublicKeyStoresPassphraseUnderPassphraseAccount() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let backend = TunnelEditorStoreBackend(store: store, keychain: keychain)
+
+        let identity = URL(fileURLWithPath: "/tmp/id_ed25519")
+        let draft = TunnelEditorDraft(
+            name: "pk-tunnel",
+            autoStart: false,
+            autoReconnect: true,
+            maxRetries: 0,
+            hostname: "bastion.prod",
+            hostPort: 22,
+            user: "deploy",
+            auth: .publicKey(passphraseInKeychain: true),
+            password: "",
+            identityFile: identity,
+            usePassphrase: true,
+            passphrase: "pk-secret",
+            kind: .local,
+            listenHost: "127.0.0.1",
+            listenPort: 3307,
+            targetHost: "mysql.internal",
+            targetPort: 3306
+        )
+        let id = try await backend.saveNew(draft: draft)
+
+        // 隧道加载回来：identityFile / auth 一致；passphrase 不回显。
+        let loaded = try await backend.loadExisting(id: id)
+        XCTAssertEqual(loaded.identityFile, identity)
+        XCTAssertEqual(loaded.auth, .publicKey(passphraseInKeychain: true))
+        XCTAssertTrue(loaded.usePassphrase)
+        XCTAssertEqual(loaded.passphrase, "")
+
+        // Keychain: `ssh:` 账号不应命中；`passphrase:<host>@<ref>` 应命中。
+        let sshAccount = "ssh:deploy@bastion.prod:22"
+        let passphraseAccount = "passphrase:bastion.prod@\(sshAccount)"
+        XCTAssertEqual(try keychain.getString(account: passphraseAccount), "pk-secret")
+    }
+
+    // MARK: - T3.4 Dynamic (SOCKS5) 集成
+
+    /// dynamic 隧道保存后：kindRaw 落库为 "dynamic"，Bindings 里 targetHost/Port 被清零。
+    func testSaveNewDynamicKindClearsTargetAndPersistsKind() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let backend = TunnelEditorStoreBackend(store: store, keychain: keychain)
+
+        let draft = TunnelEditorDraft(
+            name: "socks",
+            autoStart: false,
+            autoReconnect: true,
+            maxRetries: 0,
+            hostname: "bastion.prod",
+            hostPort: 22,
+            user: "deploy",
+            auth: .password,
+            password: "s3cret",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .dynamic,
+            listenHost: "127.0.0.1",
+            listenPort: 1080,
+            targetHost: "ignored",
+            targetPort: 9999
+        )
+        let id = try await backend.saveNew(draft: draft)
+        let loaded = try await backend.loadExisting(id: id)
+        XCTAssertEqual(loaded.kind, .dynamic)
+        XCTAssertEqual(loaded.listenPort, 1080)
+        XCTAssertEqual(loaded.targetHost, "", "dynamic binding 应清空 targetHost")
+        XCTAssertEqual(loaded.targetPort, 0, "dynamic binding 应清空 targetPort")
     }
 }

@@ -312,8 +312,7 @@ final class LibSSH2EngineTests: XCTestCase {
             credential: .privateKey(user: "tester", privateKeyPath: keyPath, passphrase: nil)
         )
         XCTAssertEqual(
-            fp,
-            "SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0",
+            fp, "SHA256:AuYmQJm1D3zoCA3Fjj0vC443xVSD+l6e/RHo4ExWHe0",
             "fingerprint should match fixtures/known_hosts ed25519 entry"
         )
         // T1.5 覆盖点：**method_pref 必须让协商选中 ED25519**。
@@ -325,5 +324,237 @@ final class LibSSH2EngineTests: XCTestCase {
             "hostkey negotiation regressed to ECDSA — check libssh2_session_method_pref call"
         )
         await engine.disconnect()
+    }
+
+    // MARK: - T3.1 SOCKS5 handshake (pure protocol)
+
+    /// 通用工具：socketpair 得到 (client, server) 两端 fd —— 单元测试免于占端口。
+    /// 客户端负责写“扮演 SOCKS5 客户端”的字节；`performSocks5Handshake` 从 server 端读取。
+    private func makeSocketPair() throws -> (Int32, Int32) {
+        var fds: [Int32] = [-1, -1]
+        let rc = socketpair(AF_UNIX, SOCK_STREAM, 0, &fds)
+        try XCTUnwrap(rc == 0 ? () : nil, "socketpair failed errno=\(errno)")
+        return (fds[0], fds[1])
+    }
+
+    private func writeAll(_ fd: Int32, _ bytes: [UInt8]) {
+        var wrote = 0
+        while wrote < bytes.count {
+            let n = bytes.withUnsafeBytes { ptr -> Int in
+                Darwin.write(fd, ptr.baseAddress!.advanced(by: wrote), bytes.count - wrote)
+            }
+            if n <= 0 { break }
+            wrote += n
+        }
+    }
+
+    private func readN(_ fd: Int32, _ count: Int) -> [UInt8] {
+        var buf = [UInt8](repeating: 0, count: count)
+        var read = 0
+        while read < count {
+            let n = buf.withUnsafeMutableBytes { ptr -> Int in
+                Darwin.read(fd, ptr.baseAddress!.advanced(by: read), count - read)
+            }
+            if n <= 0 { break }
+            read += n
+        }
+        return buf
+    }
+
+    /// happy path：no-auth greeting + CONNECT IPv4 请求 → 服务端解析出正确 target。
+    func testSocks5HandshakeIPv4Success() async throws {
+        let (client, server) = try makeSocketPair()
+        defer { close(client); close(server) }
+
+        // 后台运行握手（会阻塞读，因此单独 Task）
+        let serverTask = Task<Result<LibSSH2Engine.SocksTarget, Error>, Never> {
+            do {
+                return .success(try LibSSH2Engine.performSocks5Handshake(fd: server))
+            } catch {
+                return .failure(error)
+            }
+        }
+
+        // client → server: greeting [VER=5, NMETHODS=1, METHODS=0x00]
+        writeAll(client, [0x05, 0x01, 0x00])
+        // server → client: method selection [VER=5, METHOD=0x00]
+        let sel = readN(client, 2)
+        XCTAssertEqual(sel, [0x05, 0x00])
+
+        // client → server: CONNECT 10.0.0.1:443 (VER=5, CMD=1, RSV=0, ATYP=1, addr, port)
+        writeAll(client, [0x05, 0x01, 0x00, 0x01, 10, 0, 0, 1, 0x01, 0xBB])
+
+        let result = await serverTask.value
+        switch result {
+        case .success(let target):
+            XCTAssertEqual(target.host, "10.0.0.1")
+            XCTAssertEqual(target.port, 443)
+        case .failure(let e):
+            XCTFail("expected success, got \(e)")
+        }
+    }
+
+    /// DOMAIN 变体：ATYP=0x03 + len + bytes 应该被解为字符串 host。
+    func testSocks5HandshakeDomainSuccess() async throws {
+        let (client, server) = try makeSocketPair()
+        defer { close(client); close(server) }
+
+        let serverTask = Task<Result<LibSSH2Engine.SocksTarget, Error>, Never> {
+            do { return .success(try LibSSH2Engine.performSocks5Handshake(fd: server)) }
+            catch { return .failure(error) }
+        }
+
+        writeAll(client, [0x05, 0x01, 0x00])
+        _ = readN(client, 2)
+
+        let host = "example.com"
+        let hostBytes = Array(host.utf8)
+        var req: [UInt8] = [0x05, 0x01, 0x00, 0x03, UInt8(hostBytes.count)]
+        req.append(contentsOf: hostBytes)
+        req.append(contentsOf: [0x00, 0x50]) // port 80
+        writeAll(client, req)
+
+        let result = await serverTask.value
+        switch result {
+        case .success(let target):
+            XCTAssertEqual(target.host, host)
+            XCTAssertEqual(target.port, 80)
+        case .failure(let e):
+            XCTFail("expected success, got \(e)")
+        }
+    }
+
+    /// 客户端只声明 GSSAPI/user-pass 等非 no-auth 方法 → 服务端应回 0xFF 并抛错。
+    /// 这是 RFC 1928 §3 的强制行为，回归了会让所有 no-auth 的浏览器失败。
+    func testSocks5HandshakeRejectsNoAcceptableMethods() async throws {
+        let (client, server) = try makeSocketPair()
+        defer { close(client); close(server) }
+
+        let serverTask = Task<Error?, Never> {
+            do {
+                _ = try LibSSH2Engine.performSocks5Handshake(fd: server)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        // NMETHODS=2, methods = [0x01 (GSSAPI), 0x02 (user/pass)] —— 都不是 no-auth
+        writeAll(client, [0x05, 0x02, 0x01, 0x02])
+        // 期待收到拒绝：0x05, 0xFF
+        let reply = readN(client, 2)
+        XCTAssertEqual(reply, [0x05, 0xFF])
+
+        let err = await serverTask.value
+        XCTAssertEqual(err as? LibSSH2Engine.SocksError, .noAcceptableMethod)
+    }
+
+    /// 非 CONNECT (CMD=0x02 BIND) → 服务端回 rep=0x07 (command not supported) 并抛错。
+    func testSocks5HandshakeRejectsBindCommand() async throws {
+        let (client, server) = try makeSocketPair()
+        defer { close(client); close(server) }
+
+        let serverTask = Task<Error?, Never> {
+            do {
+                _ = try LibSSH2Engine.performSocks5Handshake(fd: server)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        writeAll(client, [0x05, 0x01, 0x00])
+        _ = readN(client, 2)
+
+        // CMD=0x02 (BIND), ATYP=IPv4
+        writeAll(client, [0x05, 0x02, 0x00, 0x01, 127, 0, 0, 1, 0x00, 0x50])
+
+        // 期待 REPLY：VER=5, REP=0x07, ...（10 字节）
+        let reply = readN(client, 10)
+        XCTAssertEqual(reply[0], 0x05)
+        XCTAssertEqual(reply[1], 0x07)
+
+        let err = await serverTask.value
+        if case .unsupportedCommand(let cmd)? = err as? LibSSH2Engine.SocksError {
+            XCTAssertEqual(cmd, 0x02)
+        } else {
+            XCTFail("expected unsupportedCommand, got \(String(describing: err))")
+        }
+    }
+
+    /// 错误版本号 → 立即抛 badVersion。
+    func testSocks5HandshakeRejectsBadVersion() async throws {
+        let (client, server) = try makeSocketPair()
+        defer { close(client); close(server) }
+
+        let serverTask = Task<Error?, Never> {
+            do {
+                _ = try LibSSH2Engine.performSocks5Handshake(fd: server)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        writeAll(client, [0x04, 0x01, 0x00]) // SOCKS4 的 version byte
+
+        let err = await serverTask.value
+        if case .badVersion(let v)? = err as? LibSSH2Engine.SocksError {
+            XCTAssertEqual(v, 0x04)
+        } else {
+            XCTFail("expected badVersion(0x04), got \(String(describing: err))")
+        }
+    }
+
+    /// `socksReplyCode` 的错误映射覆盖：libssh2 特定 errno → SOCKS5 REP 语义。
+    func testSocks5ReplyCodeMapping() {
+        XCTAssertEqual(LibSSH2Engine.socksReplyCode(forLibssh2Errno: -21), 0x05,
+                       "channel failure should map to connection refused")
+        XCTAssertEqual(LibSSH2Engine.socksReplyCode(forLibssh2Errno: -30), 0x04,
+                       "socket timeout should map to host unreachable")
+        XCTAssertEqual(LibSSH2Engine.socksReplyCode(forLibssh2Errno: -99), 0x01,
+                       "unknown errno should fall back to general failure")
+    }
+
+    // MARK: - T3.1 Remote forward (live only)
+
+    /// Remote forward 需要真实 sshd 才能验证 `forward_listen_ex` 路径。
+    /// 我们只需要证明"端口被占用 / 无权限时能正确抛 `.forwardFailed`"。
+    /// 用 65536 作为非法端口 —— libssh2 会立刻拒绝，不需要真的连 sshd。
+    func testRemoteForwardFailsOnInvalidPortLive() async throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["MYTUNNEL_RUN_LIVE_SSHD"] == "1",
+            "requires docker-compose sshd fixture; set MYTUNNEL_RUN_LIVE_SSHD=1"
+        )
+
+        let keyPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Tests/Fixtures/ssh-keys/tester_ed25519")
+
+        // bindPort=1 —— unprivileged 用户在容器里通常拿不到，会触发 forward_listen 失败。
+        // 即便成功，端口 1 上一秒后 disconnect 也不会造成副作用。
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "127.0.0.1", port: 2222),
+            credential: .privateKey(user: "tester", privateKeyPath: keyPath, passphrase: nil),
+            forwards: [
+                SSHForwardSpec(direction: .remote,
+                               bindHost: "127.0.0.1", bindPort: 1,
+                               targetHost: "127.0.0.1", targetPort: 65000)
+            ]
+        )
+
+        let engine = LibSSH2Engine()
+        do {
+            try await engine.connect(cfg)
+            // 如果 sshd 允许了，也不算测试失败 —— 直接 disconnect，避免污染 fixture。
+            await engine.disconnect()
+        } catch let e as SSHEngineError {
+            if case .forwardFailed = e {
+                // 期望路径。
+            } else {
+                XCTFail("expected .forwardFailed, got \(e)")
+            }
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
     }
 }

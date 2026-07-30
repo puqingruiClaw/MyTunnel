@@ -187,6 +187,9 @@ public final class TunnelListViewModel: ObservableObject {
     @Published public var searchText: String = ""
     @Published public var groupFilter: TunnelGroupFilter = .all
     @Published public private(set) var lastError: String?
+    /// **T3.3**：结构化错误流。UI 层 view 可以 `onReceive` 或 `.task` 订阅后转投 [ToastCenter](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Common/ToastCenter.swift)。
+    /// 每次赋值都会触发一次通知；view 层拿到后应立即清除（置 `nil`）。
+    @Published public var lastToastError: TunnelError?
 
     // MARK: Deps
 
@@ -241,12 +244,29 @@ public final class TunnelListViewModel: ObservableObject {
         eventTask?.cancel()
         let stream = backend.events
         eventTask = Task { [weak self] in
-            for await _ in stream {
+            for await ev in stream {
                 guard let self else { return }
                 // 每个事件都触发一次全量快照重取；实现简单、语义正确、
                 // 对 T2.8 规模（≤ 数十条隧道）性能足够。
                 await self.refresh()
+                // T3.3：把终态失败事件冒到 toast —— 让用户在列表任意角落都能看到诊断。
+                await self.forwardIfFailureToast(ev)
             }
+        }
+    }
+
+    /// 把 [TunnelManagerEvent](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift#L54-L61) 里的**面向用户重要**的错误抽出来：
+    /// - `.gaveUp` = 已放弃重连 —— 一定要冒；
+    /// - `.stateChanged(_, .failed)` = 首次进入终态失败 —— 同样一定要冒。
+    private func forwardIfFailureToast(_ event: TunnelManagerEvent) async {
+        guard case .tunnelEvent(_, let inner) = event else { return }
+        switch inner {
+        case .gaveUp(let lastError, _):
+            self.lastToastError = TunnelError.from(lastError)
+        case .stateChanged(_, .failed(let e, _)):
+            self.lastToastError = TunnelError.from(e)
+        default:
+            break
         }
     }
 
@@ -312,6 +332,7 @@ public final class TunnelListViewModel: ObservableObject {
             } catch {
                 self.logger.error("start(\(tunnelID)): \(error)")
                 self.lastError = "启动失败：\(error.localizedDescription)"
+                self.lastToastError = TunnelError.fromAny(error)
             }
             await self.refresh()
         }

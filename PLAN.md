@@ -138,15 +138,15 @@
 - **S3-3** 作为用户，我希望连接失败时能看到清晰的错误提示（认证失败/端口占用/DNS 失败）。
 
 #### Tasks
-| ID | 任务 | 估时 |
-| --- | --- | --- |
-| T3.1 | `LibSSH2Engine` 补 `requestRemoteForward` 与 `startSOCKSProxy` | 2d |
-| T3.2 | 公钥认证 + passphrase Prompt（Touch ID 暂不接） | 1d |
-| T3.3 | 错误分类枚举 `TunnelError` + UI Toast 组件 | 1d |
-| T3.4 | 编辑器动态表单（根据 TunnelKind 显隐字段） | 1d |
-| T3.5 | 集成测试：三种转发类型 × 两种认证方式 | 1d |
+| ID | 任务 | 估时 | 交付到 |
+| --- | --- | --- | --- |
+| T3.1 | `LibSSH2Engine` 补 `requestRemoteForward` 与 `startSOCKSProxy` | 2d | ✅ 已完成 (2026-07-30) — [Sources/SSH/LibSSH2Engine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/LibSSH2Engine.swift)：Remote Forward 走 `libssh2_channel_forward_listen_ex` + 非阻塞 `forward_accept` 短轮询；Dynamic Forward 实现 SOCKS5 no-auth 握手（RFC 1928 最小子集）→ `libssh2_channel_direct_tcpip_ex`；引入 `sessionLock` (NSLock) + `withSessionLock` 同步闭包 helper 保护 libssh2 API 并发；disconnect 增补 `libssh2_channel_forward_cancel` 清理 |
+| T3.2 | 公钥认证 + passphrase Prompt（Touch ID 暂不接） | 1d | ✅ 已完成 (2026-07-30) — [TunnelEditorViewModel](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorViewModel.swift) 扩展 `identityFile / usePassphrase / passphrase / kind`；[TunnelEditorView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorView.swift) 加私钥文件选择器 + passphrase 输入；`writeKeychainIfNeeded` 走 [CredentialAccountKey](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/CredentialService.swift) 的 `passphrase:<host>@<ref>` 形状；`validate()` 补公钥必填校验 |
+| T3.3 | 错误分类枚举 `TunnelError` + UI Toast 组件 | 1d | ✅ 已完成 (2026-07-30) — 新增 [Sources/Domain/TunnelError.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelError.swift)：6 大 Category (`auth / network / hostKey / config / forward / internalError`)，`TunnelError.from(SSHEngineError | SSHConfigBuildError | CredentialServiceError)` 归一化底层错误 + hint + isRetryable；新增 [Sources/UI/Common/ToastCenter.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Common/ToastCenter.swift) `@MainActor ObservableObject` + 队列 + 自动关闭 + 同 Category 折叠；[ToastOverlayView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Common/ToastCenter.swift) 挂到 [MainWindowView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/MainWindowView.swift)（`@EnvironmentObject`） |
+| T3.4 | 编辑器动态表单（根据 TunnelKind 显隐字段） | 1d | ✅ 已完成 (2026-07-30) — [TunnelEditorView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/TunnelEditor/TunnelEditorView.swift) 新增 `Direction` Picker (`local / remote / dynamic`)；`.dynamic` 隐藏 target host/port + 允许 listenPort ≥ 1；`.remote` 提示 "远端监听"；`validate()` 按 kind 分支放行；listenSectionTitle / listenHostPlaceholder / listenPortLabel 全部动态 |
+| T3.5 | 集成测试：三种转发类型 × 两种认证方式 | 1d | ✅ 已完成 (2026-07-30) — 新增 [Tests/MyTunnelTests/SSHConfigBuilderMatrixTests.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/SSHConfigBuilderMatrixTests.swift) 覆盖 3 kind × 2 auth = 6 组合（含 dynamic 忽略 target 的显式断言）；新增 [Tests/MyTunnelTests/TunnelErrorMappingTests.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/TunnelErrorMappingTests.swift) 覆盖 SSHEngineError / SSHConfigBuildError / CredentialServiceError → TunnelError 全 case 映射与 isRetryable 语义锁定；`swift test` **164/164 passed, 4 skipped**（Keychain / live sshd 门控） |
 
-#### 交付物 β
+#### 交付物 β ✅ (2026-07-30)
 覆盖 [F1 隧道类型](/Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L47-L51) 全部 4 项（除 ProxyJump）的可用 App。
 
 #### 依赖

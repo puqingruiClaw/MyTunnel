@@ -12,8 +12,17 @@ import SwiftUI
 public struct MainWindowView: View {
     private let editorBackendProvider: () -> TunnelEditorBackend?
 
-    public init(editorBackendProvider: @escaping () -> TunnelEditorBackend? = { nil }) {
+    /// **T3.3**：Toast overlay 由主窗口托管。UI 层任意 view model 只需通过
+    /// `@EnvironmentObject var toasts: ToastCenter` 即可发通知，避免跨 VM 直接引用。
+    @StateObject private var toastCenter: ToastCenter
+
+    public init(
+        editorBackendProvider: @escaping () -> TunnelEditorBackend? = { nil },
+        toastCenter: ToastCenter? = nil
+    ) {
         self.editorBackendProvider = editorBackendProvider
+        // 允许调用方注入自定义 ToastCenter（例如测试 / App 层预填错误）；缺省时本视图新建一份。
+        self._toastCenter = StateObject(wrappedValue: toastCenter ?? ToastCenter())
     }
 
     public var body: some View {
@@ -25,5 +34,10 @@ public struct MainWindowView: View {
             TunnelDetailPlaceholderView()
         }
         .navigationTitle("MyTunnel")
+        .environmentObject(toastCenter)
+        .overlay(alignment: .bottomTrailing) {
+            ToastOverlayView()
+                .environmentObject(toastCenter)
+        }
     }
 }
