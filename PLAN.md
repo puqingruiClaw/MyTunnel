@@ -200,14 +200,14 @@
 - **S5-3** 作为用户，我希望有一个日志窗口能筛选并复制诊断信息。
 
 #### Tasks
-| ID | 任务 | 估时 |
-| --- | --- | --- |
-| T5.1 | `SSHConfigParser`（支持 Host / HostName / Port / User / IdentityFile / ProxyJump / Include） | 2d |
-| T5.2 | "导入 ssh_config" 向导 UI | 1d |
-| T5.3 | `NotificationService`（UNUserNotificationCenter） | 0.5d |
-| T5.4 | 日志窗口：RingBuffer + 按隧道/等级过滤 + 复制脱敏 | 2d |
-| T5.5 | ssh-agent 集成（读取 `SSH_AUTH_SOCK`） | 1d |
-| T5.6 | 单测：SSHConfigParser 边界用例 | 0.5d |
+| ID | 任务 | 估时 | 状态 |
+| --- | --- | --- | --- |
+| T5.1 | `SSHConfigParser`（支持 Host / HostName / Port / User / IdentityFile / ProxyJump / Include） | 2d | ✅ 已完成 — [SSHConfigParser.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/SSHConfig/SSHConfigParser.swift) |
+| T5.2 | "导入 ssh_config" 向导 UI | 1d | ✅ 已完成 — [ImportWizardViewModel.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Import/ImportWizardViewModel.swift) + [ImportWizardView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Import/ImportWizardView.swift) |
+| T5.3 | `NotificationService`（UNUserNotificationCenter） | 0.5d | ✅ 已完成 — [NotificationService.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Platform/NotificationService.swift) + [TunnelNotifier.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Notifier/TunnelNotifier.swift) |
+| T5.4 | 日志窗口：RingBuffer + 按隧道/等级过滤 + 复制脱敏 | 2d | ✅ 已完成 — [LogRingBuffer.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Logging/LogRingBuffer.swift) + [LogWindowView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/LogWindow/LogWindowView.swift) |
+| T5.5 | ssh-agent 集成（读取 `SSH_AUTH_SOCK`） | 1d | ✅ 已完成 — [SSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift) `.agent` case + [LibSSH2Engine.authenticateWithAgent](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/LibSSH2Engine.swift) |
+| T5.6 | 单测：SSHConfigParser 边界用例 | 0.5d | ✅ 已完成 — [SSHConfigParserTests.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/SSHConfigParserTests.swift) |
 
 #### 交付物
 - Beta 版本发送给 5-10 名种子用户

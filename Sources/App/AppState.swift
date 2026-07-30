@@ -25,12 +25,21 @@ public final class AppState: ObservableObject {
     /// 编辑器后端；bootstrap 完成前为 nil，UI 层用 `guard let` 决定是否允许 New/Edit。
     @Published public private(set) var editorBackend: TunnelEditorBackend?
 
+    /// **T5.2**：SSH 配置导入向导的后端；bootstrap 完成前为 nil。
+    @Published public private(set) var importBackend: (any ImportWizardBackend)?
+
     /// 装配失败时的错误消息，UI 层可以展示。
     @Published public private(set) var initError: String?
 
     /// **T4.2**：菜单栏 / 主窗口用来渲染离线横幅。由 [NetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) 更新。
     /// **共享实例** —— 主窗口 + MenuBarExtra 都通过 `.environmentObject(networkStatus)` 引用它。
     public let networkStatus: NetworkStatusStore = NetworkStatusStore()
+
+    /// **T5.4**：日志环形缓冲。App 启动最早期就 install 到 SwiftLog；
+    /// 日志窗口的 [LogWindowView](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/LogWindow/LogWindowView.swift) 通过它拉快照。
+    /// **共享实例** —— 由 [MyTunnelApp.init](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 在最早期创建后注入进来，
+    /// 保证 App 装配前的日志也不丢。
+    public let logBuffer: LogRingBuffer
 
     private let logger = Logger(label: "com.mytunnel.app.state")
 
@@ -43,7 +52,12 @@ public final class AppState: ObservableObject {
     /// 用于把 monitor 的事件桥到 `@Published isNetworkOffline`。
     private var networkObserverTask: Task<Void, Never>?
 
-    public init() {
+    /// **T5.3**：持有通知服务 —— 让隧道 connected/failed/reconnecting 通过 macOS 系统通知呈现。
+    /// bootstrap 完成前为 nil。
+    private var tunnelNotifier: Any?
+
+    public init(logBuffer: LogRingBuffer = LogRingBuffer(capacity: 2000)) {
+        self.logBuffer = logBuffer
         // 起步时给一个 no-op backend，避免视图在装配完成前崩溃。
         self.viewModel = TunnelListViewModel(backend: NullBackend())
         // 注：不再注册 willTerminateNotification observer —— 那个实现在主线程用
@@ -74,6 +88,7 @@ public final class AppState: ObservableObject {
             let backend = TunnelManagerBackend(manager: manager, store: store)
             self.viewModel = TunnelListViewModel(backend: backend)
             self.editorBackend = TunnelEditorStoreBackend(store: store)
+            self.importBackend = ImportWizardStoreBackend(store: store)
             await viewModel.bootstrap()
             self.manager = manager
             self.stopHook = { await manager.stopAll() }
@@ -95,6 +110,13 @@ public final class AppState: ObservableObject {
                 }
             }
 
+            // T5.3：装配用户通知服务 —— 独立订阅 manager.subscribe()（fan-out），
+            // 与 UI view model 互不抢事件。
+            let center = UserNotificationsBridge()
+            let notifier = TunnelNotifier(manager: manager, store: store, center: center)
+            await notifier.start()
+            self.tunnelNotifier = notifier
+
             self.initError = nil
         } catch {
             self.initError = "启动失败：\(error.localizedDescription)"
@@ -110,6 +132,10 @@ public final class AppState: ObservableObject {
             await m.stop()
         }
         networkMonitor = nil
+        if #available(macOS 14, *), let n = tunnelNotifier as? TunnelNotifier {
+            await n.stop()
+        }
+        tunnelNotifier = nil
         if let hook = stopHook {
             await hook()
         }

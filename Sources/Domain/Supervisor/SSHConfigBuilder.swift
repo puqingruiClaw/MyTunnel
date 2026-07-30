@@ -184,6 +184,8 @@ public enum SSHConfigBuilder {
             return .password(user: user, password: pw)
         case .privateKey(_, let key, let pass):
             return .privateKey(user: user, privateKeyPath: key, passphrase: pass)
+        case .agent:
+            return .agent(user: user)
         }
     }
 

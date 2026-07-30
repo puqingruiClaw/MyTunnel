@@ -94,8 +94,7 @@ public enum CredentialAccountKey {
 /// - UI 弹窗渲染（协议注入）；
 /// - Touch ID / SecAccessControl（T6.1）；
 /// - 私钥文件本身的读取（引擎那边直接从 `identityFile` 路径读）；
-/// - `.agent` / `.keyboardInteractive` 分支的实际认证协商（前者由 SSH 引擎透传给 agent，
-///   后者本 MVP 未支持——见 [SSHCredential](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift) 目前只有两个 case）。
+/// - `.keyboardInteractive` 的实际认证协商（引擎未支持）。
 ///
 /// **为什么是 actor**：
 /// - 同一个 Tunnel 可能被多个 supervisor 同时触发 [fetchCredential(tunnelID:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/CredentialService.swift)（并行重连），
@@ -132,8 +131,7 @@ public actor CredentialService {
     /// 主入口：给一个 `tunnelID`，拿到 SSH 引擎能直接用的 [SSHCredential](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift)。
     ///
     /// 语义：
-    /// - `.agent` → 抛 `.configurationInvalid`（**当前 [SSHCredential](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift) 只支持 password/privateKey**，
-    ///   等 Sprint S3 引擎补 agent case 后再放行；这条路径给出**清晰**的错误比默默 fallback 到 password 好）；
+    /// - `.agent` → 返回 `.agent(user)`，由引擎透传给 ssh-agent（T5.5）；
     /// - `.password` → 先读 Keychain，miss 则 prompt，输入后写回 Keychain，再返回 `.password(user, secret)`；
     /// - `.publicKey(passphraseInKeychain: false)` → `.privateKey(user, path, passphrase: nil)`；
     /// - `.publicKey(passphraseInKeychain: true)` → 读 Keychain 拿 passphrase（同样 miss-then-prompt）；
@@ -178,9 +176,9 @@ public actor CredentialService {
             return .privateKey(user: host.user, privateKeyPath: identity, passphrase: passphrase)
 
         case .agent:
-            throw CredentialServiceError.configurationInvalid(
-                reason: ".agent 认证方式暂未由 SSHCredential 建模（Sprint S3 补齐）"
-            )
+            // **T5.5**：ssh-agent 认证 —— 直接透传 user，libssh2 通过 SSH_AUTH_SOCK 拿签名。
+            // 不需要 keychain / passphrase 交互。
+            return .agent(user: host.user)
 
         case .keyboardInteractive:
             throw CredentialServiceError.configurationInvalid(

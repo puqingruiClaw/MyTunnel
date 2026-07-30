@@ -20,11 +20,21 @@ public struct TunnelListView: View {
     /// 用可选闭包解耦：view 层不直接引用 `AppState`，测试可以只注入这个闭包。
     var editorBackendProvider: () -> TunnelEditorBackend?
 
+    /// **T5.2**：导入向导后端。`nil` 时"导入…"按钮禁用。
+    var importBackendProvider: () -> (any ImportWizardBackend)?
+
     /// 打开中的编辑器上下文：`.new` 或 `.edit(id)`；`nil` = 未打开。
     @State private var editorTarget: EditorTarget?
 
-    public init(editorBackendProvider: @escaping () -> TunnelEditorBackend? = { nil }) {
+    /// **T5.2**：导入向导 sheet 开关。
+    @State private var isPresentingImportWizard: Bool = false
+
+    public init(
+        editorBackendProvider: @escaping () -> TunnelEditorBackend? = { nil },
+        importBackendProvider: @escaping () -> (any ImportWizardBackend)? = { nil }
+    ) {
         self.editorBackendProvider = editorBackendProvider
+        self.importBackendProvider = importBackendProvider
     }
 
     public var body: some View {
@@ -63,6 +73,9 @@ public struct TunnelListView: View {
         .sheet(item: $editorTarget) { target in
             editorSheet(for: target)
         }
+        .sheet(isPresented: $isPresentingImportWizard) {
+            importSheet
+        }
     }
 
     private var header: some View {
@@ -75,6 +88,17 @@ public struct TunnelListView: View {
                 .frame(maxWidth: 220)
 
             Spacer()
+
+            Button {
+                isPresentingImportWizard = true
+            } label: {
+                Label("导入…", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(.bordered)
+            .disabled(importBackendProvider() == nil)
+            .help(importBackendProvider() == nil
+                  ? "等待应用装配完成…"
+                  : "从 ~/.ssh/config 导入主机")
 
             Button {
                 editorTarget = .new
@@ -120,6 +144,35 @@ public struct TunnelListView: View {
         }
         .padding(8)
         .background(.quaternary)
+    }
+
+    // MARK: - Import sheet
+
+    /// **T5.2**：构造并装配导入向导 sheet。
+    ///
+    /// **为什么用 @autoclosure @escaping**：与 [editorSheet(for:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListView.swift) 同款招式 —— view model 只在 sheet 首次装配时构造一次，
+    /// 避免父视图 body 重建时 vm 被重置、用户勾选丢失。
+    @ViewBuilder
+    private var importSheet: some View {
+        if let backend = importBackendProvider() {
+            ImportWizardView(
+                viewModel: makeImportViewModel(backend: backend)
+            ) {
+                isPresentingImportWizard = false
+            }
+        } else {
+            VStack {
+                Text("导入向导不可用")
+                    .font(.headline)
+                Button("关闭") { isPresentingImportWizard = false }
+            }
+            .padding()
+        }
+    }
+
+    private func makeImportViewModel(backend: any ImportWizardBackend) -> ImportWizardViewModel {
+        // 仅本次 sheet 生命周期共享 —— 关闭 sheet 时随 @State isPresentingImportWizard 一并销毁
+        ImportWizardViewModel(backend: backend)
     }
 
     // MARK: - Editor sheet

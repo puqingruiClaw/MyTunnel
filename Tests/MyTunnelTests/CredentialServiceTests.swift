@@ -212,14 +212,14 @@ final class CredentialServiceTests: XCTestCase {
 
     // MARK: - 8) unsupported auth methods
 
-    func testFetchCredentialAgentIsRejectedForNow() async throws {
+    func testFetchCredentialAgentReturnsAgentCredential() async throws {
         let (svc, store) = try makeService()
-        let tid = try await seedTunnel(store: store, auth: .agent)
-        await XCTAssertThrowsErrorAsync(try await svc.fetchCredential(tunnelID: tid)) { err in
-            guard case .configurationInvalid = err else {
-                return XCTFail("expected .configurationInvalid")
-            }
+        let tid = try await seedTunnel(store: store, auth: .agent, user: "alice")
+        let cred = try await svc.fetchCredential(tunnelID: tid)
+        guard case let .agent(user) = cred else {
+            return XCTFail("expected .agent, got \(cred)")
         }
+        XCTAssertEqual(user, "alice")
     }
 
     func testFetchCredentialKeyboardInteractiveIsRejectedForNow() async throws {
