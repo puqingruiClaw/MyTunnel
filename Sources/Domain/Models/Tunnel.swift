@@ -22,19 +22,22 @@ public final class Tunnel {
     @Relationship(deleteRule: .nullify)
     public var host: HostAlias?
 
-    /// ProxyJump 链 —— 语义上"顺序敏感"（第 0 项是第一跳），但 SwiftData 的 `to-many`
-    /// 关系底层是**集合**：即便同一 context 内 insert + save 也不保证读回来的数组顺序与写入一致。
+    /// ProxyJump 链的**底层集合**（顺序不可信，见下方 `orderedJumpChain`）。
     ///
-    /// ⚠️ 已知局限（T2.1 遗留 → 待 T2.3 状态机集成时解决）：
-    /// - 当前实现只保证"元素集合正确"，不保证顺序稳定；
-    /// - 修复方案（二选一，留给 T2.3 决策）：
-    ///   1) 引入独立 `TunnelJumpStep(order: Int, host: HostAlias)` 中间实体，按 `order` 排序；
-    ///   2) 增加 `jumpChainOrderData: Data`（存有序 UUID 列表），持久化时以此为准，
-    ///      读取时按 UUID 从 `jumpChain` 里排序（用 O(n) map 查表）。
-    /// - 依赖顺序的调用方（如 [SystemSSHEngine.buildArguments](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SystemSSHEngine.swift) 未来接入 ProxyJump 时）
-    ///   **必须**先经过上述修复；否则会随机把 `gw1 -> gw2 -> gw3` 写成 `gw1 -> gw3 -> gw2`。
+    /// **为什么需要它**：SwiftData 的 `@Relationship` 反向（[HostAlias.tunnelsUsingAsJump](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/HostAlias.swift#L41-L43)）
+    /// 与 `.nullify` 删除规则**只**能建在 `to-many` 关系上；这个字段就是那个关系。
+    ///
+    /// **为什么不能直接读**：SwiftData `to-many` 底层是集合，`insert + save` 后回读顺序与写入不保证一致。
+    /// T2.3（本任务）通过 [jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) + [orderedJumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 计算属性
+    /// 补齐顺序稳定性；调用方**必须**走 [orderedJumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 读、[setJumpChain(_:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 写。
     @Relationship(deleteRule: .nullify)
     public var jumpChain: [HostAlias] = []
+
+    /// ProxyJump 链的**有序 UUID 列表**（JSON 数组）。与 [jumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 配对：
+    /// 前者定顺序，后者提供 UUID→HostAlias 的映射（一次 O(n) 建 map）。
+    ///
+    /// **不要**直接读写；用 [orderedJumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) / [setJumpChain(_:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 计算属性。
+    @Attribute(.externalStorage) public var jumpChainOrderData: Data = Data("[]".utf8)
 
     /// 端口转发规则的序列化载荷。**不要**直接读写，用 [bindings](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 计算属性。
     @Attribute(.externalStorage) public var bindingsData: Data
@@ -69,6 +72,9 @@ public final class Tunnel {
         self.kindRaw = kind.rawValue
         self.host = host
         self.jumpChain = jumpChain
+        // 与 [orderedJumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 契约：init 时按传入数组顺序落盘一份 UUID 列表；
+        // 后续如需变更必须走 [setJumpChain(_:)](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift)。
+        self.jumpChainOrderData = JumpChainOrderCodec.encode(jumpChain.map(\.id))
         self.bindingsData = ForwardBindingCodec.encode(bindings)
         self.tags = tags
         self.autoStart = autoStart
@@ -99,5 +105,75 @@ public extension Tunnel {
             bindingsData = ForwardBindingCodec.encode(newValue)
             updatedAt = .now
         }
+    }
+
+    /// ProxyJump 链的**规范有序视图** —— 全项目**唯一**允许被消费顺序的入口。
+    ///
+    /// 语义（读侧宽容策略，锁定"永不 crash / 尽量把用户能看到的东西还给用户"）：
+    /// 1. 以 [jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 里的 UUID 顺序为准，用 [jumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 建 O(n) map 查表；
+    /// 2. **悬空 UUID**（order 里有但 jumpChain 里没有 —— 比如 HostAlias 被独立删除、`.nullify` 触发反向清理）：**直接丢弃**；
+    /// 3. **孤立元素**（jumpChain 里有但 order 里没有 —— 老数据 / 外部脏写 / init 前 setJumpChain 未走过）：**追加到尾部**（按底层集合出现顺序）；
+    /// 4. 若 [jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 完全损坏，回落到 [jumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 原样返回（不 crash，与 [ForwardBindingCodec](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift) 同款降级策略）。
+    var orderedJumpChain: [HostAlias] {
+        let members = jumpChain
+        let order = JumpChainOrderCodec.decode(jumpChainOrderData)
+        // 损坏或空 order：直接原样返回底层集合
+        guard !order.isEmpty else { return members }
+
+        // O(n) map: UUID → HostAlias
+        var byID: [UUID: HostAlias] = Dictionary(minimumCapacity: members.count)
+        for h in members { byID[h.id] = h }
+
+        var ordered: [HostAlias] = []
+        ordered.reserveCapacity(members.count)
+        var consumed: Set<UUID> = []
+        // 步骤 1+2：按 order 遍历，丢弃悬空 UUID
+        for id in order {
+            if let hit = byID[id] {
+                ordered.append(hit)
+                consumed.insert(id)
+            }
+        }
+        // 步骤 3：追加"没被 order 覆盖的"孤立成员到尾部
+        for h in members where !consumed.contains(h.id) {
+            ordered.append(h)
+        }
+        return ordered
+    }
+
+    /// ProxyJump 链的**唯一写入口** —— 保证 [jumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 与 [jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 一致。
+    ///
+    /// 调用方**必须**用此方法而不是直接赋值 `tunnel.jumpChain = [...]`，否则顺序信息会缺失。
+    /// 传入数组内出现的重复 UUID 会被去重（保留第一次出现的位置）。
+    /// 写入后自动刷 `updatedAt`。
+    func setJumpChain(_ hosts: [HostAlias]) {
+        // 去重（保留首次出现）—— 顺序敏感 struct 不允许同一跳板出现两次
+        var seen: Set<UUID> = []
+        var deduped: [HostAlias] = []
+        deduped.reserveCapacity(hosts.count)
+        for h in hosts where seen.insert(h.id).inserted {
+            deduped.append(h)
+        }
+        self.jumpChain = deduped
+        self.jumpChainOrderData = JumpChainOrderCodec.encode(deduped.map(\.id))
+        self.updatedAt = .now
+    }
+}
+
+// MARK: - JumpChainOrderCodec
+
+/// [Tunnel.jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 的 JSON 编解码器。
+///
+/// 与 [ForwardBindingCodec](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/TunnelValueTypes.swift) 同款：
+/// - 空数组编码为 `"[]"`（便于 diff/导出）；
+/// - 解码失败一律降级为空数组，**绝不 crash**（DB 里的 blob 可能被外部污染）。
+public enum JumpChainOrderCodec {
+    public static func encode(_ ids: [UUID]) -> Data {
+        (try? JSONEncoder().encode(ids)) ?? Data("[]".utf8)
+    }
+
+    public static func decode(_ data: Data) -> [UUID] {
+        guard !data.isEmpty else { return [] }
+        return (try? JSONDecoder().decode([UUID].self, from: data)) ?? []
     }
 }

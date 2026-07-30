@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sprint S2 T2.3 完成 (2026-07-30)**：Keychain 门面 + `jumpChain` 顺序遗留一并解除，`swift test --disable-sandbox` **63/63 passed, 2 skipped**（新增 11 条 `KeychainStoreTests` + 5 条 jumpChain 顺序稳定性测试全绿；`GetDiagnostics` 0 err）
+  - [Sources/Platform/KeychainStore.swift](Sources/Platform/KeychainStore.swift)：`public struct KeychainStore`（同步 API —— Security framework 的 `SecItem*` 内部已线程安全，套 actor 只会把同步调用强行 `async` 化没有收益）；`set/get/delete/exists` 四段 CRUD + `setString/getString` UTF-8 便捷方法；`set` 语义为 **upsert**（先 `SecItemUpdate` 失败再 `SecItemAdd`），杜绝 `errSecDuplicateItem` 从调用方冒出来
+  - [KeychainError](Sources/Platform/KeychainStore.swift)：`.notFound / .duplicateItem / .unhandled(status:, message:)` 三态归一化 OSStatus；`LocalizedError.errorDescription` 中文化便于 UI 直接展示；`unhandled` 保留原始 status/message 便于日志排查
+  - `service` 默认取 [DESIGN §5.2](DESIGN.md) 约定的 `com.mytunnel.app`；构造时可覆盖（测试用 `com.mytunnel.tests.<uuid>` 前缀实现用例间隔离）
+  - **file-based Keychain 而不是 Data Protection Keychain**（历史包袱、必须记档）：Data Protection Keychain 是 Apple 现代推荐值，但要求可执行文件带 `keychain-access-groups` entitlement（默认从 team-id 自动衍生）；`swift test` 产出的 xctest bundle 是**未签名**的可执行，无法带 entitlement，会**必然**返回 `-34018 errSecMissingEntitlement`。为让 `swift test` 直接跑通（CI / dev 都不需要签名），本 MVP 阶段选 file-based（不设 `kSecUseDataProtectionKeychain`，落到 login.keychain）；决策与 TODO 完整写在 [KeychainStore 类头注释](Sources/Platform/KeychainStore.swift)，T7.1 Developer ID 签名 + Hardened Runtime 落地后重评是否切换
+  - [Tests/MyTunnelTests/KeychainStoreTests.swift](Tests/MyTunnelTests/KeychainStoreTests.swift)：11 条测试覆盖 set/get 往返 / upsert（同 account 二次 set 是覆盖不是重复）/ delete 后 get 抛 `.notFound` / delete 不存在的 account 抛 `.notFound` / `exists` 语义 / 不同 account 独立 / **不同 service 完全隔离**（同名 account 互不可见）/ 二进制安全（含 `0x00` byte）/ 4 KiB 大 payload / UTF-8 字符串便捷 API；`setUp` 用 UUID 前缀 service，`tearDown` 用 `SecItemDelete` 全 service 匹配清扫，保证测试环境干净、不污染生产 login.keychain
+  - **同时解除 T2.1 遗留 `jumpChain` 顺序问题**（方案 B —— UUID 序列，不新增实体、零迁移成本）：
+    - [Sources/Domain/Models/Tunnel.swift](Sources/Domain/Models/Tunnel.swift)：新增 `jumpChainOrderData: Data` 字段（存有序 UUID JSON 列表，默认 `[]`）；`orderedJumpChain` 计算属性 O(n) map 排序读侧，**语义健壮**：丢弃悬空 UUID（order 里有但集合里没有 → 已被 `.nullify` 的删除规则清理）、追加孤立成员（集合里有但 order 里没 → 遗留数据或直接改关系）；`setJumpChain(_:)` 作为**唯一**合法写入口，去重（保留首次出现顺序）+ 同步 `jumpChain` 关系 + `jumpChainOrderData` + 刷 `updatedAt`
+    - [JumpChainOrderCodec](Sources/Domain/Models/Tunnel.swift)：与 [ForwardBindingCodec](Sources/Domain/Models/TunnelValueTypes.swift) 同款降级策略 —— 编码失败降级为 `[]`、解码失败降级为空数组、不 crash
+    - [SwiftDataStore.setJumpChain(tunnelID:hosts:)](Sources/Domain/Persistence/SwiftDataStore.swift)：actor 边界内的事务性 API，一次调用原子性更新关系 + 顺序 + 时间戳，避免调用方自己维护两份状态导致漂移
+    - [Tests/MyTunnelTests/TunnelModelTests.swift](Tests/MyTunnelTests/TunnelModelTests.swift) 新增 4 条：顺序保留 A/B/C（避开 SwiftData 集合默认非有序陷阱）/ 悬空 UUID 被丢弃（模拟 host 已被删除的场景）/ 无 order 数据兼容遗留 tunnel（订单为空 fallback 到集合原序）/ 重复 host 去重保留首次；[Tests/MyTunnelTests/SwiftDataStoreTests.swift](Tests/MyTunnelTests/SwiftDataStoreTests.swift) 新增 1 条 `testSetJumpChainPersistsOrderThroughStore` 验证事务性 API 端到端
+  - [PLAN.md](PLAN.md)：T2.3 → ✅，T2.1 遗留栏"jumpChain 顺序不稳定"移除
+
+### Notes (T2.3)
+- **Sprint S2 目前 3/7 完成**（T2.1 / T2.2 / T2.3）。下一步 T2.4 `CredentialService`（组合 KeychainStore + 密码弹窗；密码写入前需过 `SecAccessControl` 的 T6.1 门槛，本迭代仅打底面）
+- **`kSecUseDataProtectionKeychain` 决策**：这是**目前唯一**的技术负债，与测试可达性直接冲突。当 T7.1 落地 Developer ID + Hardened Runtime + `entitlements` 精修后，将测试 target 也接入签名脚本，届时可以切回 Data Protection Keychain 获得 access group 隔离；切换点在 [KeychainStore.baseQuery](Sources/Platform/KeychainStore.swift)（加回 `kSecUseDataProtectionKeychain: true`），业务代码零改动。
+
 - **Sprint S2 T2.2 完成 (2026-07-30)**：SwiftData 持久化门面落地，`swift test --disable-sandbox` 47/47 passed（2 skipped，全 9 条新增 `SwiftDataStoreTests` 全绿）
   - [Sources/Domain/Persistence/SwiftDataStore.swift](Sources/Domain/Persistence/SwiftDataStore.swift)：`public actor SwiftDataStore` —— 用 actor 隔离所有写路径，天然串行化多个 `ConnectionSupervisor` / UI Task 的并发保存，防竞态
   - 全 `async` API：Tunnel（create/fetch by id/fetchAll/update/delete）、HostAlias（create/fetchAll/delete）、Tag（upsert 幂等/fetch/delete）、counts 聚合；`fetchTunnels()` 默认按 `updatedAt` 降序（列表"最近使用置顶"契约）

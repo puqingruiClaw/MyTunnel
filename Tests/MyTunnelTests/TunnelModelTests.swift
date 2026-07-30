@@ -162,13 +162,100 @@ final class TunnelModelTests: XCTestCase {
                        "deleteRule: .nullify 语义：删 Tag 不删 Tunnel，但把关联清空")
     }
 
-    // MARK: - jumpChain 集合语义（已知局限 · 见 Tunnel.jumpChain 注释）
+    // MARK: - jumpChain 顺序稳定性（T2.3 修复后）
+
+    @MainActor
+    func testOrderedJumpChainPreservesInsertionOrder() throws {
+        // T2.3 强化契约：orderedJumpChain 必须按 setJumpChain 传入的顺序回读，
+        // 即使 SwiftData 底层 to-many 集合乱序也不影响。
+        let container = try makeInMemoryContainer()
+        let ctx = container.mainContext
+
+        let jump1 = HostAlias(hostname: "gw1", user: "u")
+        let jump2 = HostAlias(hostname: "gw2", user: "u")
+        let jump3 = HostAlias(hostname: "gw3", user: "u")
+
+        let tunnel = Tunnel(name: "chained", kind: .local)
+        ctx.insert(jump1); ctx.insert(jump2); ctx.insert(jump3); ctx.insert(tunnel)
+        tunnel.setJumpChain([jump1, jump2, jump3])
+        try ctx.save()
+
+        XCTAssertEqual(tunnel.orderedJumpChain.map(\.hostname), ["gw1", "gw2", "gw3"],
+                       "orderedJumpChain 必须严格保序（T2.3 承诺）")
+    }
+
+    @MainActor
+    func testOrderedJumpChainDropsDanglingUUIDs() throws {
+        // 悬空 UUID 场景：HostAlias 被从 SwiftData 独立删除（.nullify 触发反向清理），
+        // jumpChainOrderData 里仍留着它的 UUID —— orderedJumpChain 必须直接丢弃悬空项。
+        let container = try makeInMemoryContainer()
+        let ctx = container.mainContext
+
+        let jump1 = HostAlias(hostname: "gw1", user: "u")
+        let jump2 = HostAlias(hostname: "gw2", user: "u")
+        let jump3 = HostAlias(hostname: "gw3", user: "u")
+
+        let tunnel = Tunnel(name: "chained", kind: .local)
+        ctx.insert(jump1); ctx.insert(jump2); ctx.insert(jump3); ctx.insert(tunnel)
+        tunnel.setJumpChain([jump1, jump2, jump3])
+        try ctx.save()
+
+        // 独立删中间节点 —— .nullify 会从 jumpChain 里摘掉 gw2；但 order 里 UUID 还在
+        ctx.delete(jump2)
+        try ctx.save()
+
+        XCTAssertEqual(tunnel.orderedJumpChain.map(\.hostname), ["gw1", "gw3"],
+                       "orderedJumpChain 必须丢弃悬空 UUID（gw2 已被 .nullify），保留剩余顺序")
+    }
+
+    @MainActor
+    func testOrderedJumpChainAppendsOrphansFromLegacyData() throws {
+        // 遗留数据场景：旧的 Tunnel 只赋了 jumpChain 但 order 是空 —— 兼容性：直接原样返回。
+        let container = try makeInMemoryContainer()
+        let ctx = container.mainContext
+
+        let jump1 = HostAlias(hostname: "gw1", user: "u")
+        let jump2 = HostAlias(hostname: "gw2", user: "u")
+
+        let tunnel = Tunnel(name: "chained", kind: .local)
+        ctx.insert(jump1); ctx.insert(jump2); ctx.insert(tunnel)
+        // 绕过 setJumpChain，直接改底层关系（模拟旧数据 / 外部脏写）
+        tunnel.jumpChain = [jump1, jump2]
+        tunnel.jumpChainOrderData = Data("[]".utf8)
+        try ctx.save()
+
+        // 空 order 情况：orderedJumpChain 应回落到 jumpChain 原样（顺序由 SwiftData 决定，
+        // 我们只锁定"两个元素都在"，与旧的 testJumpChainPreservesMembershipInSameContext 同构）
+        XCTAssertEqual(Set(tunnel.orderedJumpChain.map(\.hostname)), Set(["gw1", "gw2"]),
+                       "空 order 时应回落到 jumpChain 原样，不丢元素")
+        XCTAssertEqual(tunnel.orderedJumpChain.count, 2)
+    }
+
+    @MainActor
+    func testSetJumpChainDeduplicates() throws {
+        // 顺序敏感 struct 里同一跳板出现两次没意义 —— setJumpChain 必须去重（保留首次）。
+        let container = try makeInMemoryContainer()
+        let ctx = container.mainContext
+
+        let jump1 = HostAlias(hostname: "gw1", user: "u")
+        let jump2 = HostAlias(hostname: "gw2", user: "u")
+
+        let tunnel = Tunnel(name: "chained", kind: .local)
+        ctx.insert(jump1); ctx.insert(jump2); ctx.insert(tunnel)
+        tunnel.setJumpChain([jump1, jump2, jump1]) // gw1 重复
+        try ctx.save()
+
+        XCTAssertEqual(tunnel.orderedJumpChain.map(\.hostname), ["gw1", "gw2"],
+                       "重复 UUID 必须去重，保留首次出现的位置")
+    }
+
+    // MARK: - jumpChain 集合语义（保留：弱契约仍应满足，回归防护）
 
     @MainActor
     func testJumpChainPreservesMembershipInSameContext() throws {
-        // ⚠️ 关键契约（弱化后）：SwiftData to-many 关系是"集合"语义，不保证顺序。
-        // 本测试锁定"至少这么弱的保证" —— 三个跳板全部持久化成功，元素集合一致。
-        // 顺序敏感的场景走 [Tunnel.swift](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift) 注释里列出的 T2.3 修复方案。
+        // T2.3 前的**弱契约**：三个跳板全部持久化成功，元素集合一致（不锁顺序）。
+        // 强契约见 testOrderedJumpChainPreservesInsertionOrder；此测试留作回归防护，
+        // 保证即使我们哪天误删了 jumpChain 反向关系，SwiftData 集合语义至少还在。
         let container = try makeInMemoryContainer()
         let ctx = container.mainContext
 
@@ -184,7 +271,7 @@ final class TunnelModelTests: XCTestCase {
         try ctx.save()
 
         XCTAssertEqual(Set(tunnel.jumpChain.map(\.hostname)), Set(["gw1", "gw2", "gw3"]),
-                       "jumpChain 元素集合必须完整持久化；顺序保证由 T2.3 补齐")
+                       "jumpChain 元素集合必须完整持久化（弱契约）")
         XCTAssertEqual(tunnel.jumpChain.count, 3, "元素数量必须准确，无重复也无丢失")
     }
 }

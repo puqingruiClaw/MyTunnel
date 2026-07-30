@@ -167,6 +167,19 @@ public actor SwiftDataStore {
         try saveOrThrow(op: "deleteTunnel(\(id))")
     }
 
+    /// 设置指定 Tunnel 的 ProxyJump 链（**顺序敏感**入口）。
+    ///
+    /// 直接改 `tunnel.jumpChain = [...]` 会**只**更新关系集合，把 [Tunnel.jumpChainOrderData](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift)
+    /// 撂下，读回来顺序就会飘。本方法把两处更新合并在**一个事务**里，避免调用方漏一处。
+    ///
+    /// 关联 HostAlias 若尚未挂入 context，SwiftData 会级联挂入；调用方**无需**手动 `createHost`。
+    /// 传入数组内出现的重复 UUID 会被去重（保留第一次出现的位置，见 [Tunnel.setJumpChain](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Models/Tunnel.swift)）。
+    public func setJumpChain(tunnelID: UUID, hosts: [HostAlias]) throws {
+        let tunnel = try fetchTunnel(id: tunnelID)
+        tunnel.setJumpChain(hosts)
+        try saveOrThrow(op: "setJumpChain(\(tunnelID), n=\(hosts.count))")
+    }
+
     // MARK: - CRUD · HostAlias
 
     @discardableResult

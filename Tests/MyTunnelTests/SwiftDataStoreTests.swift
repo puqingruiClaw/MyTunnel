@@ -191,4 +191,23 @@ final class SwiftDataStoreTests: XCTestCase {
         XCTAssertEqual(fetched.bindings, bindings,
                        "bindings 经 Codec + SwiftData 往返后仍应完全一致")
     }
+
+    // MARK: - setJumpChain 事务性（store 视角）
+
+    func testSetJumpChainPersistsOrderThroughStore() async throws {
+        let store = try await makeStore()
+        let jump1 = HostAlias(hostname: "gw1", user: "u")
+        let jump2 = HostAlias(hostname: "gw2", user: "u")
+        let jump3 = HostAlias(hostname: "gw3", user: "u")
+
+        let tunnel = Tunnel(name: "chained", kind: .local)
+        let id = tunnel.id
+        _ = try await store.createTunnel(tunnel)
+
+        try await store.setJumpChain(tunnelID: id, hosts: [jump1, jump2, jump3])
+
+        let fetched = try await store.fetchTunnel(id: id)
+        XCTAssertEqual(fetched.orderedJumpChain.map(\.hostname), ["gw1", "gw2", "gw3"],
+                       "store.setJumpChain 必须让 orderedJumpChain 严格保序")
+    }
 }
