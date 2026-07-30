@@ -25,6 +25,7 @@ let package = Package(
                 "MyTunnelUI",
                 "MyTunnelDomain",
                 "MyTunnelPlatform",
+                "MyTunnelSSH",
                 .product(name: "Logging", package: "swift-log")
             ],
             path: "Sources/App"
@@ -72,7 +73,8 @@ let package = Package(
             dependencies: [
                 "MyTunnelDomain",
                 "MyTunnelPlatform",
-                "MyTunnelSSH"
+                "MyTunnelSSH",
+                "MyTunnelUI"
             ],
             path: "Tests/MyTunnelTests"
         )

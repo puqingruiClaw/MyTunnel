@@ -21,7 +21,9 @@ struct MyTunnelApp: App {
         WindowGroup("MyTunnel") {
             MainWindowView()
                 .environmentObject(appState)
-                .frame(minWidth: 720, minHeight: 480)
+                .environmentObject(appState.viewModel)
+                .frame(minWidth: 820, minHeight: 520)
+                .task { await appState.bootstrap() }
         }
         .commands {
             CommandGroup(replacing: .newItem) { }
@@ -30,6 +32,7 @@ struct MyTunnelApp: App {
         MenuBarExtra {
             MenuBarContentView()
                 .environmentObject(appState)
+                .environmentObject(appState.viewModel)
         } label: {
             Image(systemName: "network")
         }
