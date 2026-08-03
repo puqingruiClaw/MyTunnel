@@ -1,6 +1,8 @@
 # MyTunnel
 
-> 一款面向 macOS 的原生 SSH 端口转发管理工具。当前处于 **Sprint S0（空壳阶段）**。
+> 一款面向 macOS 的原生 SSH 端口转发管理工具。当前处于 **Beta β（Sprint S5 已完成）**。
+
+安装、创建隧道与故障排查请参阅 [MyTunnel 用户指南](docs/USER_GUIDE.md)。
 
 ## 项目状态
 
@@ -8,8 +10,8 @@
 | --- | --- |
 | S0 · 环境与脚手架 | ✅ 完成 |
 | S1 · M0 技术验证 | ✅ 完成（T1.1-T1.4 含运行时验证；见 [PLAN.md](PLAN.md) & [CHANGELOG.md](CHANGELOG.md)） |
-| S2-S3 · MVP | ⏳ 未开始 |
-| S4-S5 · Beta | ⏳ 未开始 |
+| S2-S3 · MVP | ✅ 完成 |
+| S4-S5 · Beta | ✅ 完成 |
 | S6-S7 · v1.0 | ⏳ 未开始 |
 
 详细计划见 [PLAN.md](./PLAN.md)，设计见 [DESIGN.md](./DESIGN.md)，架构决策见 [docs/adr/](./docs/adr/000-index.md)。
