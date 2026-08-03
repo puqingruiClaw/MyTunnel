@@ -172,7 +172,7 @@ public struct SSHConfigParser {
     ) -> ParsedFile {
         var hosts: [ParsedHost] = []
         var unknown: [String] = []
-        var current: HostBuilder? = nil
+        var current: HostBuilder?
         var inMatchBlock = false
 
         for (lineNumber, rawLine) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
@@ -326,13 +326,13 @@ public struct SSHConfigParser {
 
     private func parseProxyJumpHop(_ token: String) -> ProxyJumpHop? {
         var rest = token[...]
-        var user: String? = nil
+        var user: String?
         if let atIdx = rest.firstIndex(of: "@") {
             user = String(rest[..<atIdx])
             rest = rest[rest.index(after: atIdx)...]
         }
         var host = String(rest)
-        var port: Int? = nil
+        var port: Int?
         // 端口解析规则（Review #4 加固）：
         // - `[ipv6]:port` —— 显式带方括号的 IPv6 字面量，`]:` 之后是端口；
         // - `host:port`   —— 主机名 / IPv4，只有 1 个冒号；
@@ -419,10 +419,10 @@ public struct SSHConfigParser {
 
 private struct HostBuilder {
     let patterns: [String]
-    var hostname: String? = nil
-    var port: Int? = nil
-    var user: String? = nil
-    var identityFile: URL? = nil
+    var hostname: String?
+    var port: Int?
+    var user: String?
+    var identityFile: URL?
     var proxyJump: [SSHConfigParser.ProxyJumpHop] = []
 
     func build() -> SSHConfigParser.ParsedHost {

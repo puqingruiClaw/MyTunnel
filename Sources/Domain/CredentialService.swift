@@ -160,7 +160,7 @@ public actor CredentialService {
                     reason: "publicKey 认证但 HostAlias.identityFile 为空"
                 )
             }
-            var passphrase: String? = nil
+            var passphrase: String?
             if passphraseInKeychain {
                 guard let ref = host.keychainRef, !ref.isEmpty else {
                     throw CredentialServiceError.configurationInvalid(

@@ -44,7 +44,7 @@ public struct MenuBarContentView: View {
                 networkBanner
             }
             Divider()
-            body_content
+            bodyContent
             Divider()
             footer
         }
@@ -89,7 +89,7 @@ public struct MenuBarContentView: View {
     }
 
     @ViewBuilder
-    private var body_content: some View {
+    private var bodyContent: some View {
         if viewModel.items.isEmpty {
             Text("No tunnels")
                 .font(.caption)

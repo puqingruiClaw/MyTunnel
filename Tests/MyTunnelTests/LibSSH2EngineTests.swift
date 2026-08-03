@@ -446,8 +446,11 @@ final class LibSSH2EngineTests: XCTestCase {
         defer { close(client); close(server) }
 
         let serverTask = Task<Result<LibSSH2Engine.SocksTarget, Error>, Never> {
-            do { return .success(try LibSSH2Engine.performSocks5Handshake(fd: server)) }
-            catch { return .failure(error) }
+            do {
+                return .success(try LibSSH2Engine.performSocks5Handshake(fd: server))
+            } catch {
+                return .failure(error)
+            }
         }
 
         writeAll(client, [0x05, 0x01, 0x00])

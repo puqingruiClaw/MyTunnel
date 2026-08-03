@@ -43,14 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // AppState 未注入 —— 直接放行（极少见，通常是启动失败）。
             return .terminateNow
         }
-        Task.detached { [logger, weak appState] in
+        // Capture AppState strongly for the bounded shutdown operation. A weak
+        // capture is backed by mutable storage; reading that storage from a
+        // child task is rejected by strict concurrency checking as a race.
+        Task.detached { [logger, appState] in
             // 5s 超时保险：与 stopAll 的实际耗时相比通常远超；只作为防卡死兜底。
             let deadline = Date().addingTimeInterval(5)
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    if let state = appState {
-                        await state.shutdown()
-                    }
+                    await appState.shutdown()
                 }
                 group.addTask {
                     // Timer-based 兜底：即便 shutdown 卡住，也在 5s 后放行进程退出。
