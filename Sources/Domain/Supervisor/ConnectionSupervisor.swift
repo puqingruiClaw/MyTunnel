@@ -198,16 +198,33 @@ public actor ConnectionSupervisor {
     /// 网络不可达时暂停自动重连。语义：
     /// 1. 若当前处于 `.reconnecting`，唤醒 backoff waker，让主循环走到顶端；
     /// 2. 主循环顶端检查 `isPausedForNetwork`，若真则**停在 `networkWaker` 上**等 resume；
-    /// 3. 若当前处于 `.connecting / .connected`，不主动断连接 —— 让底层 keep-alive
-    ///    自然发现远端不可达再触发失败，此时策略走 `.retry` 后主循环会进本函数暂停点。
+    /// 3. **Sprint 4 review #5**：若当前处于 `.connecting / .connected`，**主动 disconnect**
+    ///    引擎 —— 让状态灯与离线横幅立刻同步（否则需要等 30s keep-alive 超时才发现远端不可达，
+    ///    UX 上会有明显滞后）。engine.disconnect 会通过 engine.events 广播 `.disconnected`，
+    ///    进而唤醒 `awaitEngineTermination`，让主循环退出 runOnce 并走到策略决策 → `.reconnecting`
+    ///    → 循环回顶时命中本函数的暂停点。
     ///
     /// **幂等**：连调两次只保留一次"暂停"语义。
     public func pauseForNetworkLoss() {
         guard !isPausedForNetwork else { return }
         logger.info("network lost — pausing reconnect loop (state=\(state.label))")
         isPausedForNetwork = true
-        // 唤醒 backoff sleep 让循环立刻走到暂停检查点
-        wakeBackoff()
+
+        switch state {
+        case .connecting, .connected:
+            // 主动断开：让 UI 立即从 .connected 走到 .reconnecting，避免 keep-alive 周期滞后。
+            // engine.disconnect 是 async，起 detached Task 触发；后续的状态转移由主循环
+            // 走 runOnce 的 catch 分支自然完成（→ policy.retry → .reconnecting → 顶部 pause 点）。
+            if let e = engine {
+                logger.debug("pauseForNetworkLoss: proactively disconnecting engine")
+                Task { await e.disconnect() }
+            }
+
+        case .reconnecting, .failed, .disconnected:
+            // .reconnecting: 唤醒 backoff sleep，让循环立刻走到暂停检查点
+            // .failed / .disconnected: 不在运行中，无需额外动作；旗标本身即可
+            wakeBackoff()
+        }
     }
 
     /// 网络恢复时释放暂停 —— 主循环从 `networkWaker` 上继续。

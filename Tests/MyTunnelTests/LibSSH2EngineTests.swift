@@ -50,6 +50,52 @@ final class LibSSH2EngineTests: XCTestCase {
             passphrase: nil
         )
         XCTAssertEqual(pk.user, "bob")
+
+        let ag: SSHCredential = .agent(user: "charlie")
+        XCTAssertEqual(ag.user, "charlie")
+    }
+
+    // MARK: - T5.5 ssh-agent credential
+
+    /// `.agent` 是新增 case，需要独立走一遍 Equatable 契约（swift 6 之前 enum 合成不稳定）。
+    func testAgentCredentialEquatable() {
+        let a1: SSHCredential = .agent(user: "u1")
+        let a2: SSHCredential = .agent(user: "u1")
+        let a3: SSHCredential = .agent(user: "u2")
+        XCTAssertEqual(a1, a2)
+        XCTAssertNotEqual(a1, a3)
+
+        // 跨 case 一定不相等
+        let pw: SSHCredential = .password(user: "u1", password: "")
+        XCTAssertNotEqual(a1, pw)
+    }
+
+    /// `.agent` 在 ssh-agent 未运行/`SSH_AUTH_SOCK` 未设时，走完 handshake 后应
+    /// **明确抛 `.authenticationFailed`**（不是 crash / 挂起）。
+    /// 用一个必然拒 handshake 的目标（127.0.0.1:1）触发 pre-auth 失败即可 —— 我们
+    /// 不需要真的走到 agent 分支，只需保证引擎对 `.agent` credential 类型能编译并运行。
+    func testAgentCredentialConnectFailsGracefullyOnUnreachable() async {
+        let engine = LibSSH2Engine()
+        let cfg = SSHConnectionConfig(
+            endpoint: SSHEndpoint(host: "127.0.0.1", port: 1),
+            credential: .agent(user: "nobody"),
+            forwards: [],
+            connectTimeout: 1
+        )
+        do {
+            try await engine.connect(cfg)
+            XCTFail("expected connect to fail against 127.0.0.1:1")
+        } catch let error as SSHEngineError {
+            switch error {
+            case .connectFailed, .handshakeFailed, .invalidEndpoint, .authenticationFailed:
+                break
+            default:
+                XCTFail("unexpected SSHEngineError: \(error)")
+            }
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+        await engine.disconnect()
     }
 
     // MARK: - Error path (no sshd required)

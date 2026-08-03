@@ -30,6 +30,11 @@ public struct MenuBarContentView: View {
     /// **T4.2**：从环境读取网络状态。若未注入（预览、单测），不显示离线横幅。
     @EnvironmentObject private var networkStatus: NetworkStatusStore
 
+    /// **Sprint 4 review #6**：用 SwiftUI 原生 `openWindow(id:)` 打开主窗口，
+    /// 替代原先遍历 `NSApp.windows` 匹配 title 字符串的脆弱做法（本地化 / title 修改都会失效）。
+    /// 主窗口 Scene 已在 [MyTunnelApp](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 声明为 `WindowGroup("MyTunnel", id: "main")`。
+    @Environment(\.openWindow) private var openWindow
+
     public init() {}
 
     public var body: some View {
@@ -195,10 +200,9 @@ public struct MenuBarContentView: View {
     }
 
     private func openMainWindow() {
+        // 先激活 App（保证从菜单栏点击时 App 从后台切前台）；然后用 openWindow(id:)
+        // 让 SwiftUI 自己找到 WindowGroup("main") 的实例 —— 若窗口已关闭会自动重开、若最小化会还原。
         NSApp.activate(ignoringOtherApps: true)
-        for window in NSApp.windows where window.title == "MyTunnel" {
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
+        openWindow(id: "main")
     }
 }

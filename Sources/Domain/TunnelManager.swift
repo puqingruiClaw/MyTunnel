@@ -1,6 +1,8 @@
 import Foundation
 import Logging
 import MyTunnelSSH
+// 只精确导入 OSAllocatedUnfairLock，避免 os.Logger 与 swift-log 的 Logging.Logger 撞名。
+import struct os.OSAllocatedUnfairLock
 
 // MARK: - TunnelSnapshot / TunnelsSnapshot
 
@@ -104,7 +106,47 @@ public actor TunnelManager {
     // MARK: Public read-only view
 
     /// 全局事件流。UI 层订阅一次即可拿到所有隧道的所有事件。
-    public nonisolated var events: AsyncStream<TunnelManagerEvent> { eventStream }
+    ///
+    /// **兼容旧调用点**：老代码把它当作单一 AsyncStream 消费；实际背后走 [subscribe()](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift)
+    /// 拿到一条独立流。**新代码请改用 `subscribe()`**，多消费者场景（view model + TunnelNotifier）
+    /// 才不会互抢事件。
+    public nonisolated var events: AsyncStream<TunnelManagerEvent> {
+        makeSubscription()
+    }
+
+    /// **T5.3 引入**：显式拿一条独立的事件订阅流。
+    ///
+    /// **为什么需要**：v1.0 起会出现多个消费者（UI view model / TunnelNotifier / 日志收集器等），
+    /// 单一 AsyncStream 会被首个 for-await 抢占，后来者拿到空流。与 [NetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift)
+    /// 的 fan-out 修复思路一致：内部维护 `[UUID: Continuation]`，`yield` 时逐个推。
+    /// - 订阅生命周期由 AsyncStream 的 `onTermination` 管理（消费者停止 for-await → 自动清理）。
+    /// - 不回放历史事件：调用方拿到订阅后错过的事件不会补发（v1.0 的隧道量下够用）。
+    public nonisolated func subscribe() -> AsyncStream<TunnelManagerEvent> {
+        makeSubscription()
+    }
+
+    private nonisolated func makeSubscription() -> AsyncStream<TunnelManagerEvent> {
+        let id = UUID()
+        var pendingCont: AsyncStream<TunnelManagerEvent>.Continuation!
+        let stream = AsyncStream<TunnelManagerEvent>(bufferingPolicy: .unbounded) { cont in
+            pendingCont = cont
+        }
+        let cont = pendingCont!
+        cont.onTermination = { [weak self] _ in
+            guard let self else { return }
+            _ = self.subscribersLock.withLock { $0.removeValue(forKey: id) }
+        }
+        // **Review #2 修复**：早期实现只用 `Task { await registerSubscriber }` 异步落表，
+        // `makeSubscription` 返回后到注册真正生效之间的事件会全部丢失（例如刚 subscribe
+        // 完就 `start(id)` —— tunnelRegistered / connecting 都可能漏发）。
+        //
+        // 修复思路：把 subscribers 表挪到 nonisolated 的 `OSAllocatedUnfairLock` 里，
+        // `makeSubscription` **同步注册**后再返回 stream；`emit()` 同样通过锁读取快照后
+        // yield —— 与 [NetworkMonitor.FakeNetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift)
+        // 的 fan-out 模式一致。锁仅保护表本身；`yield` 不放锁内避免在消费者慢时阻塞 emit。
+        subscribersLock.withLock { $0[id] = cont }
+        return stream
+    }
 
     // MARK: Dependencies
 
@@ -122,8 +164,16 @@ public actor TunnelManager {
 
     // MARK: Event stream
 
-    private nonisolated let eventStream: AsyncStream<TunnelManagerEvent>
-    private nonisolated let eventContinuation: AsyncStream<TunnelManagerEvent>.Continuation
+    /// fan-out 订阅表。key 是订阅者 UUID，value 是它独享的 continuation。
+    ///
+    /// **为什么用 nonisolated 锁而不是 actor 隔离状态**（Review #2）：
+    /// - `subscribe()` 是 `nonisolated` 且**同步**返回 stream 的工厂方法；如果 subscribers
+    ///   放在 actor 里，就只能 `Task { await register }` 异步落表，返回 stream 之后到落表
+    ///   完成之间的事件会全部丢失。
+    /// - 使用 `OSAllocatedUnfairLock` 后 `subscribe` 里可以**同步注册**，与 emit 侧的读锁
+    ///   构成一致的临界区，不会漏事件。锁内只操作字典本身；`yield` 拿到快照后放到锁外
+    ///   做，避免消费者慢时阻塞其他订阅者。
+    private nonisolated let subscribersLock = OSAllocatedUnfairLock<[UUID: AsyncStream<TunnelManagerEvent>.Continuation]>(initialState: [:])
 
     // MARK: Runtime state
 
@@ -153,18 +203,20 @@ public actor TunnelManager {
         self.policyFactory = policyFactory
         self.hostKeyPolicy = hostKeyPolicy
         self.logger = logger
-
-        var localCont: AsyncStream<TunnelManagerEvent>.Continuation!
-        self.eventStream = AsyncStream { cont in localCont = cont }
-        self.eventContinuation = localCont
     }
 
     deinit {
-        // 只做同步能做的：cancel 所有转发任务并 finish 事件流。
+        // 只做同步能做的：cancel 所有转发任务并 finish 每个订阅流。
         // supervisor.stop() 是 async 的，无法在 deinit 中调用；调用方必须显式 stopAll()。
         for task in forwarders.values { task.cancel() }
         networkTask?.cancel()
-        eventContinuation.finish()
+        // subscribers 表由 nonisolated 锁保护 —— deinit 里直接快照 finish。
+        let conts = subscribersLock.withLock { table -> [AsyncStream<TunnelManagerEvent>.Continuation] in
+            let values = Array(table.values)
+            table.removeAll()
+            return values
+        }
+        for cont in conts { cont.finish() }
     }
 
     // MARK: - Public API · CRUD alignment
@@ -264,7 +316,8 @@ public actor TunnelManager {
         if let old = networkMonitor { await old.stop() }
         networkMonitor = monitor
 
-        let stream = monitor.events
+        // 独立订阅一条 stream —— 与 AppState 那条互不抢事件（fan-out 语义）。
+        let stream = await monitor.subscribe()
         networkTask = Task { [weak self] in
             for await snap in stream {
                 await self?.handleNetworkChange(snap)
@@ -369,6 +422,10 @@ public actor TunnelManager {
     }
 
     private func emit(_ event: TunnelManagerEvent) {
-        eventContinuation.yield(event)
+        // 锁内只取快照，yield 放到锁外 —— 消费者慢时不阻塞其他 emit / register。
+        let conts = subscribersLock.withLock { Array($0.values) }
+        for cont in conts {
+            cont.yield(event)
+        }
     }
 }

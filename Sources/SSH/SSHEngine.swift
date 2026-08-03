@@ -14,9 +14,15 @@ public struct SSHEndpoint: Equatable, Hashable, Sendable {
 }
 
 /// 认证凭据。S1 Spike 阶段先支持密码 + 私钥两种；MVP 起补 Keychain 引用。
+///
+/// **T5.5 新增** `.agent(user)`：走 ssh-agent 拿身份签名，不需要用户在 keychain 里放私钥/passphrase。
+/// - 前置：环境变量 `SSH_AUTH_SOCK` 必须指向可连的 agent socket（`ssh-add -l` 能列出身份即可）；
+/// - 实现在 [LibSSH2Engine.authenticate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/LibSSH2Engine.swift)：init → connect → list → iterate userauth；
+/// - 引擎 B（[SystemSSHEngine](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SystemSSHEngine.swift)）天然读 `SSH_AUTH_SOCK`，无需额外分支。
 public enum SSHCredential: Sendable {
     case password(user: String, password: String)
     case privateKey(user: String, privateKeyPath: URL, passphrase: String?)
+    case agent(user: String)
 }
 
 /// 转发方向 —— 与 OpenSSH -L / -R / -D 一一对应。
@@ -129,6 +135,8 @@ extension SSHCredential: Equatable {
             return u1 == u2 && p1 == p2
         case let (.privateKey(u1, k1, pp1), .privateKey(u2, k2, pp2)):
             return u1 == u2 && k1 == k2 && pp1 == pp2
+        case let (.agent(u1), .agent(u2)):
+            return u1 == u2
         default:
             return false
         }

@@ -167,7 +167,7 @@
 #### Tasks
 | ID | 任务 | 估时 | 状态 |
 | --- | --- | --- | --- |
-| T4.1 | `MenuBarExtra` + 弹出面板（隧道列表 + 状态灯 + toggle） | 2d | ✅ 已完成 (2026-07-30) — [Sources/UI/MenuBar/MenuBarContentView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/MenuBarContentView.swift) 状态灯 + 隧道 name/kind/listenSummary + toggle 按钮 + 网络离线横幅；[MyTunnelApp.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) `MenuBarExtra { MenuBarContentView } label: { MenuBarLabel }` `.menuBarExtraStyle(.window)`，通过 `.environmentObject` 与主窗口共享 [TunnelListViewModel](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListViewModel.swift) 与 [NetworkStatusStore](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/NetworkStatusStore.swift) —— 后者是 UI 层轻量桥，避免 UI 模块反向依赖 App 模块；`MenuBarLabel` 动态用聚合状态挑选 `.green/.yellow/.red` 图标 |
+| T4.1 | `MenuBarExtra` + 弹出面板（隧道列表 + 状态灯 + toggle） | 2d | ✅ 已完成 (2026-07-30) — [Sources/UI/MenuBar/MenuBarContentView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/MenuBarContentView.swift) 状态灯 + 隧道 name/kind/listenSummary + toggle 按钮 + 网络离线横幅；[MyTunnelApp.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) `MenuBarExtra { MenuBarContentView } label: { MenuBarLabel }` `.menuBarExtraStyle(.window)`，通过 `.environmentObject` 与主窗口共享 [TunnelListViewModel](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListViewModel.swift) 与 [NetworkStatusStore](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MenuBar/MenuBarContentView.swift) —— 后者是 UI 层轻量桥，避免 UI 模块反向依赖 App 模块；`MenuBarLabel` 动态用聚合状态挑选 `.green/.yellow/.red` 图标 |
 | T4.2 | `NetworkMonitor`（NWPathMonitor）+ 与 Supervisor 联动 | 1d | ✅ 已完成 (2026-07-30) — [Sources/Domain/Network/NetworkMonitor.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) `NWPathMonitor` 封装，`@Published isNetworkAvailable`；[AppState](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppState.swift) 通过 `.onChange` 桥接到 [TunnelManager](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift) → 逐个 [ConnectionSupervisor.pauseForNetworkLoss()](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/ConnectionSupervisor.swift) / `resumeForNetworkReturn()` 广播；`deinit` 中 `monitor.cancel()` 防泄漏 |
 | T4.3 | `ReconnectPolicy`（指数退避 1s→60s，可配置） | 1d | ✅ 已完成 (2026-07-30 · 已在 T2.6 落地基础上扩展) — [ExponentialBackoffPolicy](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Supervisor/ReconnectPolicy.swift) 扩展 `isNetworkAvailable` 参数，网络不可用一律返回 `.giveUp`，让 supervisor 直接进入 `.reconnecting` 但不消耗 attempt 名额 |
 | T4.4 | `Reconnecting` 状态 UI + 重连计数展示 | 0.5d | ✅ 已完成 (2026-07-30) — [TunnelListView](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/MainWindow/TunnelListView.swift) StatusIndicator 已在 T2.8 覆盖 `.reconnecting`；菜单栏 label 复用同一色系 |
@@ -200,14 +200,14 @@
 - **S5-3** 作为用户，我希望有一个日志窗口能筛选并复制诊断信息。
 
 #### Tasks
-| ID | 任务 | 估时 |
-| --- | --- | --- |
-| T5.1 | `SSHConfigParser`（支持 Host / HostName / Port / User / IdentityFile / ProxyJump / Include） | 2d |
-| T5.2 | "导入 ssh_config" 向导 UI | 1d |
-| T5.3 | `NotificationService`（UNUserNotificationCenter） | 0.5d |
-| T5.4 | 日志窗口：RingBuffer + 按隧道/等级过滤 + 复制脱敏 | 2d |
-| T5.5 | ssh-agent 集成（读取 `SSH_AUTH_SOCK`） | 1d |
-| T5.6 | 单测：SSHConfigParser 边界用例 | 0.5d |
+| ID | 任务 | 估时 | 状态 |
+| --- | --- | --- | --- |
+| T5.1 | `SSHConfigParser`（支持 Host / HostName / Port / User / IdentityFile / ProxyJump / Include） | 2d | ✅ 已完成 — [SSHConfigParser.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/SSHConfig/SSHConfigParser.swift) |
+| T5.2 | "导入 ssh_config" 向导 UI | 1d | ✅ 已完成 — [ImportWizardViewModel.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Import/ImportWizardViewModel.swift) + [ImportWizardView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/Import/ImportWizardView.swift) |
+| T5.3 | `NotificationService`（UNUserNotificationCenter） | 0.5d | ✅ 已完成 — [NotificationService.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Platform/NotificationService.swift) + [TunnelNotifier.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Notifier/TunnelNotifier.swift) |
+| T5.4 | 日志窗口：RingBuffer + 按隧道/等级过滤 + 复制脱敏 | 2d | ✅ 已完成 — [LogRingBuffer.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Logging/LogRingBuffer.swift) + [LogWindowView.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/LogWindow/LogWindowView.swift) |
+| T5.5 | ssh-agent 集成（读取 `SSH_AUTH_SOCK`） | 1d | ✅ 已完成 — [SSHEngine.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift) `.agent` case + [LibSSH2Engine.authenticateWithAgent](/Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/LibSSH2Engine.swift) |
+| T5.6 | 单测：SSHConfigParser 边界用例 | 0.5d | ✅ 已完成 — [SSHConfigParserTests.swift](/Users/puqingrui/workspace/Projects/MyTunnel/Tests/MyTunnelTests/SSHConfigParserTests.swift) |
 
 #### 交付物
 - Beta 版本发送给 5-10 名种子用户

@@ -341,7 +341,74 @@ public actor LibSSH2Engine: SSHEngine {
                     underlying: "userauth_publickey rc=\(rc) msg=\(lastErrorMessage(sess))"
                 )
             }
+        case let .agent(user):
+            // **T5.5**：ssh-agent 认证流程 —— init → connect → list → iterate。
+            //
+            // **为什么要循环 identities**：agent 通常持有多把私钥（GitHub / 公司 / 个人服务器），
+            // 我们无法预知哪把匹配当前主机；libssh2 的做法是**逐个尝试签名**直到有一把成功。
+            // 这与 OpenSSH client 的 `IdentitiesOnly=no` 行为一致。
+            //
+            // **资源释放**：libssh2_agent_free 必须在 disconnect 之后（disconnect 会 finalize
+            // 未决 sign 请求）；用 defer 保证异常路径也走完清理。
+            try authenticateWithAgent(sess: sess, user: user)
         }
+    }
+
+    private func authenticateWithAgent(sess: OpaquePointer, user: String) throws {
+        guard let agent = libssh2_agent_init(sess) else {
+            throw SSHEngineError.authenticationFailed(
+                underlying: "libssh2_agent_init failed msg=\(lastErrorMessage(sess))"
+            )
+        }
+        defer { libssh2_agent_free(agent) }
+
+        let connectRC = libssh2_agent_connect(agent)
+        guard connectRC == 0 else {
+            throw SSHEngineError.authenticationFailed(
+                underlying: "libssh2_agent_connect rc=\(connectRC) — SSH_AUTH_SOCK 未设置或 agent 未运行？"
+            )
+        }
+        defer { libssh2_agent_disconnect(agent) }
+
+        let listRC = libssh2_agent_list_identities(agent)
+        guard listRC == 0 else {
+            throw SSHEngineError.authenticationFailed(
+                underlying: "libssh2_agent_list_identities rc=\(listRC)"
+            )
+        }
+
+        var prev: UnsafeMutablePointer<libssh2_agent_publickey>? = nil
+        var lastErr: Int32 = 0
+        var attempts = 0
+
+        while true {
+            var cur: UnsafeMutablePointer<libssh2_agent_publickey>? = nil
+            let getRC = libssh2_agent_get_identity(agent, &cur, prev)
+            if getRC == 1 {
+                // 1 表示"没有更多身份"—— libssh2 特殊约定
+                break
+            }
+            if getRC < 0 {
+                throw SSHEngineError.authenticationFailed(
+                    underlying: "libssh2_agent_get_identity rc=\(getRC)"
+                )
+            }
+            guard let identity = cur else { break }
+
+            attempts += 1
+            let authRC = user.withCString { userPtr in
+                libssh2_agent_userauth(agent, userPtr, identity)
+            }
+            if authRC == 0 {
+                return  // 成功
+            }
+            lastErr = authRC
+            prev = cur
+        }
+
+        throw SSHEngineError.authenticationFailed(
+            underlying: "ssh-agent 没有匹配的身份（尝试 \(attempts) 把，最后一次 rc=\(lastErr) msg=\(lastErrorMessage(sess)))"
+        )
     }
 
     // MARK: - Private: Keep-alive pump
@@ -1022,6 +1089,7 @@ extension SSHCredential {
         switch self {
         case let .password(user, _): return user
         case let .privateKey(user, _, _): return user
+        case let .agent(user): return user
         }
     }
 }

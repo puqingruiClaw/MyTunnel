@@ -215,6 +215,79 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         }
     }
 
+    // MARK: - Sprint 4 review #4: 异构 credential 显式拒绝
+
+    /// 主 host 用 password、跳板用 publicKey → 抛 `.invalidBinding`。
+    /// 引擎 B 的 `-J` 无法为每跳单独指定认证；宁可拒绝执行也不做隐式回退。
+    func testBuildRejectsHeterogeneousAuthMethodBetweenHostAndJump() {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .password)
+        let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
+                            auth: .publicKey(passphraseInKeychain: false))
+        let tunnel = Tunnel(
+            name: "heterogeneous-auth",
+            kind: .local,
+            host: host,
+            jumpChain: [hop],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 3307,
+                                     targetHost: "db", targetPort: 3306)]
+        )
+        XCTAssertThrowsError(try SSHConfigBuilder.build(tunnel: tunnel, credential: passwordCred())) { err in
+            guard case let SSHConfigBuildError.invalidBinding(reason) = err else {
+                return XCTFail("异构 auth 应抛 .invalidBinding，实际：\(err)")
+            }
+            XCTAssertTrue(reason.contains("认证方式"), "错误 message 应明示原因，实际：\(reason)")
+        }
+    }
+
+    /// 主 host 与跳板都是 publicKey，但 identityFile 路径不同 → 抛 `.invalidBinding`。
+    /// 命令行 `-J` 只带一个 `-i`，per-hop IdentityFile 无法透传。
+    func testBuildRejectsDifferentIdentityFileAcrossJumpChain() {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc",
+                             auth: .publicKey(passphraseInKeychain: false),
+                             identityFile: URL(fileURLWithPath: "/keys/main"))
+        let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
+                            auth: .publicKey(passphraseInKeychain: false),
+                            identityFile: URL(fileURLWithPath: "/keys/bastion"))
+        let tunnel = Tunnel(
+            name: "different-identity",
+            kind: .local,
+            host: host,
+            jumpChain: [hop],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 3307,
+                                     targetHost: "db", targetPort: 3306)]
+        )
+        XCTAssertThrowsError(try SSHConfigBuilder.build(
+            tunnel: tunnel,
+            credential: privateKeyCred(passphrase: nil)
+        )) { err in
+            guard case let SSHConfigBuildError.invalidBinding(reason) = err else {
+                return XCTFail("异构 identityFile 应抛 .invalidBinding，实际：\(err)")
+            }
+            XCTAssertTrue(reason.contains("私钥"), "错误 message 应明示私钥路径冲突，实际：\(reason)")
+        }
+    }
+
+    /// 主 host 与跳板都是 publicKey、跳板 identityFile == nil（沿用主 key）→ 通过校验。
+    /// 允许"跳板不显式指定 identityFile"这种同构情况，避免过度严格影响 90% 场景。
+    func testBuildAllowsJumpWithNilIdentityFileUnderPublicKey() throws {
+        let host = HostAlias(hostname: "target", port: 22, user: "svc",
+                             auth: .publicKey(passphraseInKeychain: false),
+                             identityFile: URL(fileURLWithPath: "/keys/main"))
+        let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
+                            auth: .publicKey(passphraseInKeychain: false),
+                            identityFile: nil) // 沿用主 key
+        let tunnel = Tunnel(
+            name: "shared-key",
+            kind: .local,
+            host: host,
+            jumpChain: [hop],
+            bindings: [ForwardBinding(listenHost: "127.0.0.1", listenPort: 3307,
+                                     targetHost: "db", targetPort: 3306)]
+        )
+        let cfg = try SSHConfigBuilder.build(tunnel: tunnel, credential: privateKeyCred(passphrase: nil))
+        XCTAssertEqual(cfg.jumpChain.count, 1)
+    }
+
     // MARK: - Helpers
 
     private func makeTunnel(

@@ -1,7 +1,6 @@
 import Foundation
 import Combine
 import Logging
-import AppKit
 import MyTunnelDomain
 import MyTunnelPlatform
 import MyTunnelSSH
@@ -26,12 +25,21 @@ public final class AppState: ObservableObject {
     /// 编辑器后端；bootstrap 完成前为 nil，UI 层用 `guard let` 决定是否允许 New/Edit。
     @Published public private(set) var editorBackend: TunnelEditorBackend?
 
+    /// **T5.2**：SSH 配置导入向导的后端；bootstrap 完成前为 nil。
+    @Published public private(set) var importBackend: (any ImportWizardBackend)?
+
     /// 装配失败时的错误消息，UI 层可以展示。
     @Published public private(set) var initError: String?
 
     /// **T4.2**：菜单栏 / 主窗口用来渲染离线横幅。由 [NetworkMonitor](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/Network/NetworkMonitor.swift) 更新。
     /// **共享实例** —— 主窗口 + MenuBarExtra 都通过 `.environmentObject(networkStatus)` 引用它。
     public let networkStatus: NetworkStatusStore = NetworkStatusStore()
+
+    /// **T5.4**：日志环形缓冲。App 启动最早期就 install 到 SwiftLog；
+    /// 日志窗口的 [LogWindowView](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/UI/LogWindow/LogWindowView.swift) 通过它拉快照。
+    /// **共享实例** —— 由 [MyTunnelApp.init](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 在最早期创建后注入进来，
+    /// 保证 App 装配前的日志也不丢。
+    public let logBuffer: LogRingBuffer
 
     private let logger = Logger(label: "com.mytunnel.app.state")
 
@@ -44,28 +52,18 @@ public final class AppState: ObservableObject {
     /// 用于把 monitor 的事件桥到 `@Published isNetworkOffline`。
     private var networkObserverTask: Task<Void, Never>?
 
-    public init() {
+    /// **T5.3**：持有通知服务 —— 让隧道 connected/failed/reconnecting 通过 macOS 系统通知呈现。
+    /// bootstrap 完成前为 nil。
+    private var tunnelNotifier: Any?
+
+    public init(logBuffer: LogRingBuffer = LogRingBuffer(capacity: 2000)) {
+        self.logBuffer = logBuffer
         // 起步时给一个 no-op backend，避免视图在装配完成前崩溃。
         self.viewModel = TunnelListViewModel(backend: NullBackend())
-        registerTerminationObserver()
-    }
-
-    private func registerTerminationObserver() {
-        // 应用即将退出时同步等待 stopAll —— 避免留下 half-open 的 supervisor / socket。
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            let sem = DispatchSemaphore(value: 0)
-            Task { @MainActor in
-                await self.shutdown()
-                sem.signal()
-            }
-            // 给 5s 上限，避免退出时无限挂起
-            _ = sem.wait(timeout: .now() + .seconds(5))
-        }
+        // 注：不再注册 willTerminateNotification observer —— 那个实现在主线程用
+        // DispatchSemaphore.wait 等待 @MainActor Task 会死锁（Sprint 4 review #2）。
+        // 应用退出的清理改由 [AppDelegate.applicationShouldTerminate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppDelegate.swift) 通过
+        // `.terminateLater` + detached Task 驱动，见其 doc comment。
     }
 
     /// 应用启动时调用（在 [MyTunnelApp](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 的 `.task` 或 [AppDelegate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppDelegate.swift) 里触发）。
@@ -90,6 +88,7 @@ public final class AppState: ObservableObject {
             let backend = TunnelManagerBackend(manager: manager, store: store)
             self.viewModel = TunnelListViewModel(backend: backend)
             self.editorBackend = TunnelEditorStoreBackend(store: store)
+            self.importBackend = ImportWizardStoreBackend(store: store)
             await viewModel.bootstrap()
             self.manager = manager
             self.stopHook = { await manager.stopAll() }
@@ -98,8 +97,10 @@ public final class AppState: ObservableObject {
             let monitor = NetworkMonitor()
             await manager.attachNetworkMonitor(monitor)
             self.networkMonitor = monitor
-            // 桥接：把 monitor 事件转成 @Published，供 MenuBar / 主窗口用
-            let stream = monitor.events
+            // 桥接：**独立** subscribe 一条 stream，与 TunnelManager 内部的 subscribe 互不抢事件。
+            // （Sprint 4 review #1 修复：原来两处消费同一 events stream，AsyncStream 单播
+            // 会导致 UI 桥或 supervisor 分发丢事件。）
+            let stream = await monitor.subscribe()
             self.networkObserverTask = Task { [weak self] in
                 for await snap in stream {
                     guard let self else { return }
@@ -107,6 +108,25 @@ public final class AppState: ObservableObject {
                         self.networkStatus.isOffline = !snap.isReachable
                     }
                 }
+            }
+
+            // T5.3：装配用户通知服务 —— 独立订阅 manager.subscribe()（fan-out），
+            // 与 UI view model 互不抢事件。
+            //
+            // **Bundle guard**：`UNUserNotificationCenter.current()` 会读 mainBundle 的
+            // `CFBundleIdentifier` 去和 `usernoted` 建立会话；从 `swift run` / 直接执行
+            // `.build/.../MyTunnel` 这类**裸二进制**启动时进程不在 `.app` bundle 里，
+            // 系统会 `NSInternalInconsistencyException: bundleProxyForCurrentProcess is nil`
+            // 直接崩掉。此处检测：只有当 mainBundle 有 `bundleIdentifier`（= 已被 .app 包装）
+            // 时才装配通知；否则跳过并 warning —— 其余功能不受影响，方便本地 `swift run`
+            // 联调。Sprint 7 打成正规 `.app` + notarization 后这个分支不再命中。
+            if Bundle.main.bundleIdentifier != nil {
+                let center = UserNotificationsBridge()
+                let notifier = TunnelNotifier(manager: manager, store: store, center: center)
+                await notifier.start()
+                self.tunnelNotifier = notifier
+            } else {
+                logger.warning("NotificationService skipped: running outside an .app bundle (no CFBundleIdentifier). Notifications disabled for this session.")
             }
 
             self.initError = nil
@@ -124,6 +144,10 @@ public final class AppState: ObservableObject {
             await m.stop()
         }
         networkMonitor = nil
+        if #available(macOS 14, *), let n = tunnelNotifier as? TunnelNotifier {
+            await n.stop()
+        }
+        tunnelNotifier = nil
         if let hook = stopHook {
             await hook()
         }
