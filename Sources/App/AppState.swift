@@ -112,10 +112,22 @@ public final class AppState: ObservableObject {
 
             // T5.3：装配用户通知服务 —— 独立订阅 manager.subscribe()（fan-out），
             // 与 UI view model 互不抢事件。
-            let center = UserNotificationsBridge()
-            let notifier = TunnelNotifier(manager: manager, store: store, center: center)
-            await notifier.start()
-            self.tunnelNotifier = notifier
+            //
+            // **Bundle guard**：`UNUserNotificationCenter.current()` 会读 mainBundle 的
+            // `CFBundleIdentifier` 去和 `usernoted` 建立会话；从 `swift run` / 直接执行
+            // `.build/.../MyTunnel` 这类**裸二进制**启动时进程不在 `.app` bundle 里，
+            // 系统会 `NSInternalInconsistencyException: bundleProxyForCurrentProcess is nil`
+            // 直接崩掉。此处检测：只有当 mainBundle 有 `bundleIdentifier`（= 已被 .app 包装）
+            // 时才装配通知；否则跳过并 warning —— 其余功能不受影响，方便本地 `swift run`
+            // 联调。Sprint 7 打成正规 `.app` + notarization 后这个分支不再命中。
+            if Bundle.main.bundleIdentifier != nil {
+                let center = UserNotificationsBridge()
+                let notifier = TunnelNotifier(manager: manager, store: store, center: center)
+                await notifier.start()
+                self.tunnelNotifier = notifier
+            } else {
+                logger.warning("NotificationService skipped: running outside an .app bundle (no CFBundleIdentifier). Notifications disabled for this session.")
+            }
 
             self.initError = nil
         } catch {
