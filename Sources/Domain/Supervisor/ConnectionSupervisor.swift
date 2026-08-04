@@ -297,6 +297,9 @@ public actor ConnectionSupervisor {
                 let prev = state
                 transition(to: .failed(error, attempts: attemptCount), from: prev)
                 emit(.gaveUp(lastError: error, totalAttempts: attemptCount))
+                // 主循环已自然结束，立即释放句柄。否则 state 虽是 .failed，
+                // start() 仍会因 runTask != nil 被当成“已在运行”而忽略。
+                runTask = nil
                 return
 
             case .retry(let delay):
@@ -367,6 +370,7 @@ public actor ConnectionSupervisor {
         // 3) 引擎新建 —— 与 T2.5 契约配套
         let e = engineFactory()
         engine = e
+        engineTerminationObserved = false
 
         // 4) 桥接事件流 —— engine.events 是 nonisolated，直接 iterate
         let stream = e.events
@@ -420,6 +424,9 @@ public actor ConnectionSupervisor {
         emit(.engineEvent(ev))
         switch ev {
         case .disconnected, .failed:
+            // 先记事实、再尝试唤醒。引擎可能在 connect() 返回前就发出
+            // 终止事件；此时 waiter 还没安装，不记录就会永久丢失唤醒。
+            engineTerminationObserved = true
             wakeEngineTermination()
         default:
             break
@@ -428,11 +435,16 @@ public actor ConnectionSupervisor {
 
     /// engine 结束（disconnected/failed）时的唤醒器。
     private var terminationWaker: CheckedContinuation<Void, Error>?
+    private var engineTerminationObserved = false
 
     private func awaitEngineTermination() async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                self.terminationWaker = cont
+                if self.engineTerminationObserved {
+                    cont.resume()
+                } else {
+                    self.terminationWaker = cont
+                }
             }
         } onCancel: {
             // Task cancel → 让 waiter 抛 CancellationError

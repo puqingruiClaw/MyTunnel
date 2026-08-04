@@ -102,6 +102,17 @@ final class LogRingBufferTests: XCTestCase {
         handler.logLevel = .trace
 
         let id = UUID()
+        #if compiler(>=6.2)
+        handler.log(event: LogEvent(
+            level: .info,
+            message: "hello",
+            metadata: ["tunnelID": .string(id.uuidString)],
+            source: "test",
+            file: #file,
+            function: #function,
+            line: #line
+        ))
+        #else
         handler.log(
             level: .info,
             message: "hello",
@@ -111,6 +122,7 @@ final class LogRingBufferTests: XCTestCase {
             function: #function,
             line: #line
         )
+        #endif
 
         let snap = buf.snapshot()
         XCTAssertEqual(snap.count, 1)
@@ -125,6 +137,17 @@ final class LogRingBufferTests: XCTestCase {
         var handler = LogRingHandler(label: "sec", buffer: buf)
         handler.logLevel = .trace
 
+        #if compiler(>=6.2)
+        handler.log(event: LogEvent(
+            level: .info,
+            message: "leaked password=hunter2 here",
+            metadata: nil,
+            source: "test",
+            file: #file,
+            function: #function,
+            line: #line
+        ))
+        #else
         handler.log(
             level: .info,
             message: "leaked password=hunter2 here",
@@ -134,6 +157,7 @@ final class LogRingBufferTests: XCTestCase {
             function: #function,
             line: #line
         )
+        #endif
 
         let msg = buf.snapshot().first?.message ?? ""
         XCTAssertFalse(msg.contains("hunter2"), "缓冲里不应含明文密码：\(msg)")

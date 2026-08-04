@@ -168,6 +168,7 @@ public enum LogRedactor {
 public struct LogRingHandler: LogHandler {
     public var metadata: Logger.Metadata = [:]
     public var logLevel: Logger.Level = .info
+    public var metadataProvider: Logger.MetadataProvider?
 
     private let buffer: LogRingBuffer
     private let label: String
@@ -184,6 +185,32 @@ public struct LogRingHandler: LogHandler {
         set { metadata[key] = newValue }
     }
 
+    #if compiler(>=6.2)
+    /// SwiftLog 1.14+ event API. That release requires a Swift 6.2 toolchain;
+    /// older toolchains resolve an earlier source-compatible SwiftLog release.
+    public func log(event: LogEvent) {
+        let redacted = ingest(
+            level: event.level,
+            message: event.message,
+            metadata: event.metadata
+        )
+
+        if var pass = passthrough {
+            configurePassthrough(&pass)
+            pass.log(event: LogEvent(
+                level: event.level,
+                message: Logger.Message(stringLiteral: redacted),
+                error: event.error,
+                metadata: event.metadata,
+                source: event.source,
+                file: event.file,
+                function: event.function,
+                line: event.line
+            ))
+        }
+    }
+    #else
+    /// SwiftLog compatibility API used by Xcode 15.x / Swift 5.10.
     public func log(
         level: Logger.Level,
         message: Logger.Message,
@@ -193,9 +220,35 @@ public struct LogRingHandler: LogHandler {
         function: String,
         line: UInt
     ) {
+        let redacted = ingest(level: level, message: message, metadata: metadata)
+
+        if var pass = passthrough {
+            configurePassthrough(&pass)
+            pass.log(
+                level: level,
+                message: Logger.Message(stringLiteral: redacted),
+                metadata: metadata,
+                source: source,
+                file: file,
+                function: function,
+                line: line
+            )
+        }
+    }
+    #endif
+
+    private func ingest(
+        level: Logger.Level,
+        message: Logger.Message,
+        metadata: Logger.Metadata?
+    ) -> String {
         // 抽取 tunnelID：约定 metadata["tunnelID"] = .string(uuid)
         var tunnelID: UUID?
-        let merged = self.metadata.merging(metadata ?? [:]) { _, new in new }
+        var merged = self.metadata
+        if let metadataProvider {
+            merged.merge(metadataProvider.get()) { _, new in new }
+        }
+        merged.merge(metadata ?? [:]) { _, new in new }
         if case .some(.string(let raw)) = merged["tunnelID"] {
             tunnelID = UUID(uuidString: raw)
         }
@@ -208,21 +261,14 @@ public struct LogRingHandler: LogHandler {
             tunnelID: tunnelID
         )
         buffer.append(entry)
+        return redacted
+    }
 
-        // 保留下游 —— 例如同时打到 stderr 便于开发时排查。
-        if var pass = passthrough {
-            pass.metadata = self.metadata
-            pass.logLevel = self.logLevel
-            pass.log(
-                level: level,
-                message: Logger.Message(stringLiteral: redacted),
-                metadata: metadata,
-                source: source,
-                file: file,
-                function: function,
-                line: line
-            )
-        }
+    /// 保留下游 —— 例如同时打到 stderr 便于开发时排查。
+    private func configurePassthrough(_ pass: inout any LogHandler) {
+        pass.metadata = self.metadata
+        pass.logLevel = self.logLevel
+        pass.metadataProvider = self.metadataProvider
     }
 }
 

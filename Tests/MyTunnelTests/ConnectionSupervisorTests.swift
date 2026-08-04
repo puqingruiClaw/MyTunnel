@@ -24,6 +24,9 @@ import MyTunnelSSH
 /// 8. `stop()` 在 `.reconnecting` 期间 → 打断 backoff 立即到 `.disconnected`。
 /// 9. `retryNow()` 从 `.failed` 复活 → 走一次新的尝试。
 /// 10. `SSHConfigBuilder` 拒绝空 hostname → `.failed` 里带 `.unexpected("config: ...")`。
+/// 11. `retryNow()` 在 `.connected` 时是 no-op。
+/// 12. `start()` 从 `.failed` 重启，不被已结束的 runTask 句柄阻挡。
+/// 13. 引擎在 `connect()` 返回前断开时，终止事件不会丢失。
 @available(macOS 14, *)
 final class ConnectionSupervisorTests: XCTestCase {
 
@@ -437,6 +440,66 @@ final class ConnectionSupervisorTests: XCTestCase {
 
         await sup.stop()
     }
+
+    // MARK: - 12) start() 从 .failed 重启
+
+    func testStartFromFailedRestarts() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let tunnelID = try await seedRunnableTunnel(store: store, autoReconnect: false)
+        let cred = makeService(store: store)
+
+        let engine = MockSSHEngine(scenario: .failThenSuccess(.connectFailed(underlying: "once")))
+        let sup = ConnectionSupervisor(
+            tunnelID: tunnelID,
+            credentialService: cred,
+            store: store,
+            engineFactory: { engine },
+            policy: FastPolicy()
+        )
+
+        await sup.start()
+        _ = await collectEvents(sup) { events in
+            events.contains { if case .gaveUp = $0 { return true }; return false }
+        }
+        let failedState = await sup.state
+        XCTAssertTrue(failedState.label.hasPrefix("failed"))
+
+        // Public API 承诺 start() 可以从 .failed 再启动，不应必须改用 retryNow()。
+        await sup.start()
+        _ = await collectEvents(sup) { events in
+            events.contains { if case .stateChanged(_, .connected) = $0 { return true }; return false }
+        }
+        let restartedState = await sup.state
+        XCTAssertEqual(restartedState.label, "connected")
+
+        await sup.stop()
+    }
+
+    // MARK: - 13) connect 返回前的终止事件
+
+    func testTerminationEventBeforeConnectReturnsDoesNotHang() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let tunnelID = try await seedRunnableTunnel(store: store, autoReconnect: false)
+        let cred = makeService(store: store)
+
+        let engine = MockSSHEngine(scenario: .disconnectsBeforeConnectReturns)
+        let sup = ConnectionSupervisor(
+            tunnelID: tunnelID,
+            credentialService: cred,
+            store: store,
+            engineFactory: { engine },
+            policy: FastPolicy()
+        )
+
+        await sup.start()
+        let events = await collectEvents(sup) { events in
+            events.contains { if case .gaveUp = $0 { return true }; return false }
+        }
+        XCTAssertTrue(events.contains { if case .gaveUp = $0 { return true }; return false },
+                      "早到的 disconnected 必须被记住，不能让 supervisor 永久卡住")
+        let finalState = await sup.state
+        XCTAssertTrue(finalState.label.hasPrefix("failed"))
+    }
 }
 
 // MARK: - EventCollector
@@ -467,6 +530,7 @@ private actor EventCollector {
 /// - `.successStayConnected`：`connect` 返回成功 + emit `.connecting/.authenticated`；之后不 emit disconnected（除非被 disconnect() 调用）
 /// - `.connectFails(err)`：`connect` 抛 err
 /// - `.failThenSuccess(err)`：第一次抛 err，第二次成功
+/// - `.disconnectsBeforeConnectReturns`：先 emit disconnected，稍后 connect 才返回
 @available(macOS 14, *)
 final class MockSSHEngine: SSHEngine, @unchecked Sendable {
 
@@ -474,6 +538,7 @@ final class MockSSHEngine: SSHEngine, @unchecked Sendable {
         case successStayConnected
         case connectFails(SSHEngineError)
         case failThenSuccess(SSHEngineError)
+        case disconnectsBeforeConnectReturns
     }
 
     let identifier = "mock/1.0"
@@ -515,6 +580,11 @@ final class MockSSHEngine: SSHEngine, @unchecked Sendable {
         case .failThenSuccess(let err):
             if n == 1 { throw err }
             cont.yield(.authenticated(user: "deploy"))
+
+        case .disconnectsBeforeConnectReturns:
+            cont.yield(.authenticated(user: "deploy"))
+            cont.yield(.disconnected(reason: "early termination"))
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
     }
 

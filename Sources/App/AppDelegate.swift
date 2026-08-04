@@ -11,11 +11,18 @@ import Logging
 /// - 主线程被 sem.wait 占死，Task 永远无法执行 → 只能靠 5s timeout 兜底，shutdown 实际未跑完。
 ///
 /// AppKit 标准做法：用 `applicationShouldTerminate(_:)` + `.terminateLater` 异步返回，
-/// 把清理放到 detached Task 里跑，完成后调 `NSApp.reply(toApplicationShouldTerminate: true)`。
+/// 清理完成后调 `NSApp.reply(toApplicationShouldTerminate: true)`。
 /// 期间主线程处于事件循环，AppKit 会自动 defer 真正退出。
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let logger = Logger(label: "com.mytunnel.app.delegate")
+
+    /// shutdown 与 timeout 必须是两个独立 Task。`withTaskGroup` 在离开作用域前
+    /// 会等待所有 child task 真正结束；若 shutdown 忽略取消，所谓的 5s 超时
+    /// 仍会无限等待。独立 Task + MainActor 上的 one-shot gate 才能确保硬截止。
+    private var shutdownTask: Task<Void, Never>?
+    private var terminationTimeoutTask: Task<Void, Never>?
+    private var isTerminationPending = false
 
     /// 由 `MyTunnelApp` 在启动时注入 —— 供 `applicationShouldTerminate` 调用 `shutdown()`。
     /// weak 引用避免与 `@StateObject` 的所有权环。
@@ -33,8 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 应用即将退出。**异步**等待 [AppState.shutdown()](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppState.swift) 完成再放行。
     ///
     /// **契约**：返回 `.terminateLater` 后必须在某个点调用 `NSApp.reply(toApplicationShouldTerminate: true/false)`。
-    /// 我们起 detached Task（**非 @MainActor 绑定**）异步 await shutdown()，其内部会切回
-    /// MainActor 做实际清理；主线程可继续跑事件循环，因此没有死锁。
+    /// 我们起 Task 异步 await shutdown()；主线程可继续跑事件循环，
+    /// 因此没有死锁。
     ///
     /// **兜底**：给 5s 超时，防止 store / supervisor 卡住时无限期阻塞退出流程。
     /// 超时后按 `true` 放行，同 Sprint 4 前的行为一致，只不过现在是真的异步兜底而非死锁兜底。
@@ -43,32 +50,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // AppState 未注入 —— 直接放行（极少见，通常是启动失败）。
             return .terminateNow
         }
-        // Capture AppState strongly for the bounded shutdown operation. A weak
-        // capture is backed by mutable storage; reading that storage from a
-        // child task is rejected by strict concurrency checking as a race.
-        Task.detached { [logger, appState] in
-            // 5s 超时保险：与 stopAll 的实际耗时相比通常远超；只作为防卡死兜底。
-            let deadline = Date().addingTimeInterval(5)
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    await appState.shutdown()
-                }
-                group.addTask {
-                    // Timer-based 兜底：即便 shutdown 卡住，也在 5s 后放行进程退出。
-                    // 用 sleep 而非 dispatch queue：sleep 会响应外部 cancel。
-                    let ns = UInt64(max(0, deadline.timeIntervalSinceNow) * 1_000_000_000)
-                    try? await Task.sleep(nanoseconds: ns)
-                }
-                // 任一先完成即可（TaskGroup 允许取消其它任务）
-                await group.next()
-                group.cancelAll()
+        guard !isTerminationPending else {
+            return .terminateLater
+        }
+
+        isTerminationPending = true
+        shutdownTask = Task { [weak self, appState] in
+            await appState.shutdown()
+            self?.finishTermination(timedOut: false)
+        }
+        terminationTimeoutTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+            } catch {
+                return
             }
-            logger.info("shutdown complete, replying to AppKit terminate")
-            // 必须回到主线程通知 AppKit 继续退出流程
-            await MainActor.run {
-                NSApp.reply(toApplicationShouldTerminate: true)
-            }
+            self?.finishTermination(timedOut: true)
         }
         return .terminateLater
+    }
+
+    /// MainActor 即 one-shot gate：shutdown / timeout 两路只有第一个能回复 AppKit。
+    private func finishTermination(timedOut: Bool) {
+        guard isTerminationPending else { return }
+        isTerminationPending = false
+
+        let shutdown = shutdownTask
+        let timeout = terminationTimeoutTask
+        shutdownTask = nil
+        terminationTimeoutTask = nil
+        shutdown?.cancel()
+        timeout?.cancel()
+
+        if timedOut {
+            logger.warning("shutdown timed out after 5s; allowing AppKit to terminate")
+        } else {
+            logger.info("shutdown complete, replying to AppKit terminate")
+        }
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 }

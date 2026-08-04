@@ -78,7 +78,7 @@ final class TunnelEditorViewModelTests: XCTestCase {
         let cases: [TunnelEditorError] = [
             .nameEmpty, .hostnameEmpty, .userEmpty, .hostPortInvalid(0),
             .listenHostEmpty, .listenPortInvalid(0), .targetHostEmpty, .targetPortInvalid(0),
-            .passwordRequired, .identityFileRequired
+            .passwordRequired, .passphraseRequired, .identityFileRequired
         ]
         for c in cases {
             XCTAssertNotNil(c.field, "\(c) 应能映射到具体字段")
@@ -130,6 +130,37 @@ final class TunnelEditorViewModelTests: XCTestCase {
         draft.usePassphrase = true
         draft.passphrase = "hunter2"
         XCTAssertNil(TunnelEditorViewModel.validate(draft: draft))
+    }
+
+    func testNewPasswordTunnelRequiresPassword() {
+        var draft = validDraft()
+        draft.password = ""
+        let vm = TunnelEditorViewModel(backend: FakeEditorBackend(), initialDraft: draft)
+
+        XCTAssertEqual(vm.validate(), .passwordRequired)
+    }
+
+    func testExistingPasswordTunnelAllowsBlankPassword() {
+        var draft = validDraft()
+        draft.password = ""
+        let vm = TunnelEditorViewModel(
+            backend: FakeEditorBackend(),
+            editingID: UUID(),
+            initialDraft: draft
+        )
+
+        XCTAssertNil(vm.validate(), "编辑时留空表示保留 Keychain 旧值")
+    }
+
+    func testNewProtectedPrivateKeyRequiresPassphrase() {
+        var draft = validDraft()
+        draft.auth = .publicKey(passphraseInKeychain: true)
+        draft.identityFile = URL(fileURLWithPath: "/tmp/id_ed25519")
+        draft.usePassphrase = true
+        draft.passphrase = ""
+        let vm = TunnelEditorViewModel(backend: FakeEditorBackend(), initialDraft: draft)
+
+        XCTAssertEqual(vm.validate(), .passphraseRequired)
     }
 
     // MARK: - Save · new
@@ -215,7 +246,7 @@ final class TunnelEditorViewModelTests: XCTestCase {
             hostPort: 22,
             user: "deploy",
             auth: .password,
-            password: "",
+            password: "hunter2",
             identityFile: nil,
             usePassphrase: false,
             passphrase: "",
