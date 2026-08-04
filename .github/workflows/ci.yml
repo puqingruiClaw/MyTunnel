@@ -29,7 +29,8 @@ jobs:
         run: swift build -c debug
 
       - name: Test
-        run: swift test --parallel
+        # Xcode 15.4 can crash concurrent SwiftData-backed XCTest processes.
+        run: swift test
 
   lint:
     name: SwiftLint
