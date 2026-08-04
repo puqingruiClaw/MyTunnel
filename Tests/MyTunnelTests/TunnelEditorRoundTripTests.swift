@@ -173,6 +173,48 @@ final class TunnelEditorRoundTripTests: XCTestCase {
                        "编辑时留空密码不应擦除既存 Keychain item")
     }
 
+    func testSaveExistingMigratesPasswordWhenEndpointChanges() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let backend = TunnelEditorStoreBackend(store: store, keychain: keychain)
+
+        var draft = TunnelEditorDraft(
+            name: "migrate-password",
+            autoStart: false,
+            autoReconnect: true,
+            maxRetries: 0,
+            hostname: "old.example",
+            hostPort: 22,
+            user: "old-user",
+            auth: .password,
+            password: "keep-me",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
+            listenHost: "127.0.0.1",
+            listenPort: 3307,
+            targetHost: "mysql.internal",
+            targetPort: 3306
+        )
+        let id = try await backend.saveNew(draft: draft)
+
+        draft.hostname = "new.example"
+        draft.hostPort = 2222
+        draft.user = "new-user"
+        draft.password = ""
+        try await backend.saveExisting(id: id, draft: draft)
+
+        let newAccount = "ssh:new-user@new.example:2222"
+        XCTAssertEqual(try keychain.getString(account: newAccount), "keep-me")
+        let credential = try await CredentialService(
+            store: store,
+            keychain: keychain,
+            promptProvider: nil
+        ).fetchCredential(tunnelID: id)
+        XCTAssertEqual(credential, .password(user: "new-user", password: "keep-me"),
+                       "endpoint 变更后 CredentialService 必须能按新 account 读到旧密码")
+    }
+
     // MARK: - T3.2 Public-key + passphrase 集成
 
     /// 编辑器保存 `.publicKey(passphraseInKeychain: true)` 时，应把 passphrase 写入
@@ -214,6 +256,87 @@ final class TunnelEditorRoundTripTests: XCTestCase {
         let sshAccount = "ssh:deploy@bastion.prod:22"
         let passphraseAccount = "passphrase:bastion.prod@\(sshAccount)"
         XCTAssertEqual(try keychain.getString(account: passphraseAccount), "pk-secret")
+    }
+
+    func testSaveExistingMigratesPassphraseWhenHostChanges() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let backend = TunnelEditorStoreBackend(store: store, keychain: keychain)
+        let identity = URL(fileURLWithPath: "/tmp/id_ed25519")
+        var draft = TunnelEditorDraft(
+            name: "migrate-passphrase",
+            autoStart: false,
+            autoReconnect: true,
+            maxRetries: 0,
+            hostname: "old.example",
+            hostPort: 22,
+            user: "deploy",
+            auth: .publicKey(passphraseInKeychain: true),
+            password: "",
+            identityFile: identity,
+            usePassphrase: true,
+            passphrase: "keep-passphrase",
+            kind: .local,
+            listenHost: "127.0.0.1",
+            listenPort: 3307,
+            targetHost: "mysql.internal",
+            targetPort: 3306
+        )
+        let id = try await backend.saveNew(draft: draft)
+
+        draft.hostname = "new.example"
+        draft.passphrase = ""
+        try await backend.saveExisting(id: id, draft: draft)
+
+        let newRef = "ssh:deploy@new.example:22"
+        let newAccount = "passphrase:new.example@\(newRef)"
+        XCTAssertEqual(try keychain.getString(account: newAccount), "keep-passphrase")
+        let credential = try await CredentialService(
+            store: store,
+            keychain: keychain,
+            promptProvider: nil
+        ).fetchCredential(tunnelID: id)
+        XCTAssertEqual(
+            credential,
+            .privateKey(user: "deploy", privateKeyPath: identity, passphrase: "keep-passphrase")
+        )
+    }
+
+    func testSaveExistingRepairsMissingHost() async throws {
+        let store = try SwiftDataStore.inMemory()
+        let backend = TunnelEditorStoreBackend(store: store, keychain: keychain)
+        let tunnel = Tunnel(name: "damaged", kind: .local, host: nil)
+        try await store.createTunnel(tunnel)
+
+        let draft = TunnelEditorDraft(
+            name: "repaired",
+            autoStart: false,
+            autoReconnect: true,
+            maxRetries: 0,
+            hostname: "repaired.example",
+            hostPort: 22,
+            user: "deploy",
+            auth: .password,
+            password: "repaired-secret",
+            identityFile: nil,
+            usePassphrase: false,
+            passphrase: "",
+            kind: .local,
+            listenHost: "127.0.0.1",
+            listenPort: 3307,
+            targetHost: "mysql.internal",
+            targetPort: 3306
+        )
+        try await backend.saveExisting(id: tunnel.id, draft: draft)
+
+        let repaired = try await store.fetchTunnel(id: tunnel.id)
+        XCTAssertEqual(repaired.host?.hostname, "repaired.example")
+        XCTAssertEqual(repaired.host?.keychainRef, "ssh:deploy@repaired.example:22")
+        let credential = try await CredentialService(
+            store: store,
+            keychain: keychain,
+            promptProvider: nil
+        ).fetchCredential(tunnelID: tunnel.id)
+        XCTAssertEqual(credential, .password(user: "deploy", password: "repaired-secret"))
     }
 
     // MARK: - T3.4 Dynamic (SOCKS5) 集成

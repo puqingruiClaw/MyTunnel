@@ -31,6 +31,16 @@ final class TunnelListViewModelTests: XCTestCase {
         XCTAssertEqual(vm.items.first(where: { $0.id == idB })?.state, .disconnected)
     }
 
+    func testBootstrapSubscribesBeforeReloading() async {
+        let backend = FakeBackend()
+        let vm = TunnelListViewModel(backend: backend)
+
+        await vm.bootstrap()
+
+        XCTAssertTrue(backend.eventsWereAccessedBeforeFirstReload,
+                      "manager 不回放事件，bootstrap 必须先注册订阅再拉初始快照")
+    }
+
     func testRefreshUpdatesStatesFromSnapshot() async throws {
         let id = UUID()
         let backend = FakeBackend()
@@ -269,10 +279,17 @@ private final class FakeBackend: TunnelListBackend, @unchecked Sendable {
     private var _retryCalls: [UUID] = []
     private var _reloadCalls: Int = 0
     private var _startError: Error?
+    private var _eventsWereAccessed = false
+    private var _eventsWereAccessedBeforeFirstReload = false
 
     private let stream: AsyncStream<TunnelManagerEvent>
 
-    var events: AsyncStream<TunnelManagerEvent> { stream }
+    var events: AsyncStream<TunnelManagerEvent> {
+        lock.lock()
+        _eventsWereAccessed = true
+        lock.unlock()
+        return stream
+    }
 
     init(events: AsyncStream<TunnelManagerEvent>? = nil) {
         self.stream = events ?? AsyncStream { $0.finish() }
@@ -301,38 +318,54 @@ private final class FakeBackend: TunnelListBackend, @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return _startError }
         set { lock.lock(); _startError = newValue; lock.unlock() }
     }
+    var eventsWereAccessedBeforeFirstReload: Bool {
+        lock.lock(); defer { lock.unlock() }; return _eventsWereAccessedBeforeFirstReload
+    }
 
     // MARK: TunnelListBackend
 
     func fetchTunnels() async throws -> [TunnelListItem] { tunnels }
 
     func snapshotAll() async -> TunnelsSnapshot {
-        lock.lock()
-        let snap = _tunnels.map {
-            TunnelSnapshot(tunnelID: $0.id, state: _snapshotStates[$0.id] ?? $0.state)
+        let snap = locked {
+            _tunnels.map {
+                TunnelSnapshot(tunnelID: $0.id, state: _snapshotStates[$0.id] ?? $0.state)
+            }
         }
-        lock.unlock()
         return TunnelsSnapshot(snapshots: snap)
     }
 
     func start(tunnelID: UUID) async throws {
-        lock.lock()
-        _startCalls.append(tunnelID)
-        let err = _startError
-        lock.unlock()
+        let err = locked {
+            _startCalls.append(tunnelID)
+            return _startError
+        }
         if let err { throw err }
     }
 
     func stop(tunnelID: UUID) async {
-        lock.lock(); _stopCalls.append(tunnelID); lock.unlock()
+        locked { _stopCalls.append(tunnelID) }
     }
 
     func retryNow(tunnelID: UUID) async {
-        lock.lock(); _retryCalls.append(tunnelID); lock.unlock()
+        locked { _retryCalls.append(tunnelID) }
     }
 
     func reload() async throws {
-        lock.lock(); _reloadCalls += 1; lock.unlock()
+        locked {
+            if _reloadCalls == 0 {
+                _eventsWereAccessedBeforeFirstReload = _eventsWereAccessed
+            }
+            _reloadCalls += 1
+        }
+    }
+
+    /// Keep blocking lock calls in a synchronous scope. Calling `lock()/unlock()` directly
+    /// from an async requirement is unavailable in Swift 6 even when no await occurs inside.
+    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
     }
 }
 

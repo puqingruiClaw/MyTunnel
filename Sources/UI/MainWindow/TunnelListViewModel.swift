@@ -236,10 +236,10 @@ public final class TunnelListViewModel: ObservableObject {
 
     // MARK: - Lifecycle
 
-    /// 视图 `.task` 里调用。启动时：`reload → refresh → 订阅 events → 每个事件重刷 items`。
+    /// 视图 `.task` 里调用。启动时：`订阅 events → reload → refresh → 每个事件重刷 items`。
+    /// 必须先订阅：manager 不回放历史事件，先拉快照会在“最后一次 refresh”与
+    /// “订阅真正注册”之间留出一个永久丢失状态变更的窗口。
     public func bootstrap() async {
-        await reloadFromStore()
-        await refresh()
         // 幂等：多次 bootstrap 只保留一条订阅
         eventTask?.cancel()
         let stream = backend.events
@@ -253,6 +253,8 @@ public final class TunnelListViewModel: ObservableObject {
                 await self.forwardIfFailureToast(ev)
             }
         }
+        await reloadFromStore()
+        await refresh()
     }
 
     /// 把 [TunnelManagerEvent](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/Domain/TunnelManager.swift#L54-L61) 里的**面向用户重要**的错误抽出来：

@@ -43,6 +43,15 @@ public final class AppState: ObservableObject {
 
     private let logger = Logger(label: "com.mytunnel.app.state")
 
+    /// `WindowGroup.task` 可能因多窗口或视图重建重复调用 bootstrap。
+    /// 装配必须是幂等的，否则会同时存在多个 manager / monitor / notifier。
+    private enum BootstrapState {
+        case idle
+        case inProgress
+        case ready
+    }
+    private var bootstrapState: BootstrapState = .idle
+
     // 装配后填充；应用退出时用于 stopAll。
     private var manager: (any Sendable)?
     private var stopHook: (@Sendable () async -> Void)?
@@ -68,15 +77,22 @@ public final class AppState: ObservableObject {
 
     /// 应用启动时调用（在 [MyTunnelApp](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/MyTunnelApp.swift) 的 `.task` 或 [AppDelegate](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/App/AppDelegate.swift) 里触发）。
     public func bootstrap() async {
+        guard bootstrapState == .idle else { return }
+        bootstrapState = .inProgress
+
+        let succeeded: Bool
         if #available(macOS 14, *) {
-            await bootstrapReal()
+            succeeded = await bootstrapReal()
         } else {
             self.initError = "MyTunnel requires macOS 14 or later"
+            succeeded = false
         }
+        // 失败时允许后续显式重试；成功后所有重复调用都是 no-op。
+        bootstrapState = succeeded ? .ready : .idle
     }
 
     @available(macOS 14, *)
-    private func bootstrapReal() async {
+    private func bootstrapReal() async -> Bool {
         do {
             let store = try SwiftDataStore()
             let credential = CredentialService(store: store)
@@ -130,9 +146,11 @@ public final class AppState: ObservableObject {
             }
 
             self.initError = nil
+            return true
         } catch {
             self.initError = "启动失败：\(error.localizedDescription)"
             logger.error("bootstrap failed: \(error)")
+            return false
         }
     }
 

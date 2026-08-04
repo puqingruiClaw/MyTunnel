@@ -11,8 +11,8 @@ import Logging
 public enum KeychainError: Error, LocalizedError, Sendable, Equatable {
     /// `SecItemCopyMatching` / `SecItemUpdate` / `SecItemDelete` 返回 `errSecItemNotFound`。
     case notFound
-    /// `SecItemAdd` 返回 `errSecDuplicateItem` —— 我们的 `set` 走的是 update-first-then-add，
-    /// 理论上不会走到这里；如果真发生了，说明存在并发写入或 Keychain 状态被外部污染。
+    /// 保留给上层 API 兼容的 duplicate 错误码。`set` 已会自动收敛正常的
+    /// update/add 并发竞态，不再对该情形抛出此 case。
     case duplicateItem
     /// 其它 OSStatus。`status` 是原始返回，`message` 是 `SecCopyErrorMessageString` 展开的英文描述。
     case unhandled(status: OSStatus, message: String)
@@ -36,7 +36,8 @@ public enum KeychainError: Error, LocalizedError, Sendable, Equatable {
 /// **设计要点**（对应 [DESIGN §5.2](file:///Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L316-L319) 与 [§9 安全](file:///Users/puqingrui/workspace/Projects/MyTunnel/DESIGN.md#L447-L451)）：
 /// - 用 `struct` 而不是 `actor`：Security framework 的 `SecItem*` 是同步阻塞 API 且内部自带锁；
 ///   套 `actor` 只会把同步调用点强行 `async` 化，没有实际收益。
-/// - `set` = upsert：先 `SecItemUpdate` 失败再 `SecItemAdd`，杜绝 `errSecDuplicateItem`。
+/// - `set` = upsert：先 `SecItemUpdate` 失败再 `SecItemAdd`；若并发 writer 抢先 add，
+///   会再做一次 update 收敛到最新值。
 /// - `service` 默认 `com.mytunnel.app`（DESIGN §5.2）；构造时可覆盖，方便测试用 UUID 前缀隔离。
 /// - **不接 Touch ID / SecAccessControl**：那是 T6.1 的活；本层只保证 CRUD 语义。
 ///
@@ -88,8 +89,16 @@ public struct KeychainStore: Sendable {
             case errSecSuccess:
                 return
             case errSecDuplicateItem:
-                // 理论不可达（刚才 update 说 miss）—— 只能是并发写入插了队。
-                throw KeychainError.duplicateItem
+                // update miss 与 add 之间，另一 writer 可能抢先插入。
+                // set 的契约是 upsert，因此在已存 item 上重试 update，而不是把正常竞态暴露给上层。
+                let retryStatus = SecItemUpdate(
+                    query as CFDictionary,
+                    attributesToUpdate as CFDictionary
+                )
+                guard retryStatus == errSecSuccess else {
+                    throw unhandled(retryStatus, op: "SecItemUpdate.retry(\(account))")
+                }
+                return
             default:
                 throw unhandled(addStatus, op: "SecItemAdd(\(account))")
             }

@@ -91,6 +91,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
     case targetHostEmpty
     case targetPortInvalid(Int)
     case passwordRequired
+    case passphraseRequired
     case identityFileRequired
     /// 底层 store / keychain 抛错。
     case persistenceFailed(String)
@@ -106,6 +107,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
         case .targetHostEmpty: return "请输入目标主机"
         case .targetPortInvalid(let p): return "目标端口不合法：\(p)（应为 1..65535）"
         case .passwordRequired: return "使用密码认证时必须输入密码"
+        case .passphraseRequired: return "启用私钥 passphrase 时必须输入 passphrase"
         case .identityFileRequired: return "使用公钥认证时必须选择私钥文件"
         case .persistenceFailed(let msg): return "保存失败：\(msg)"
         }
@@ -123,6 +125,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
         case .targetHostEmpty: return .targetHost
         case .targetPortInvalid: return .targetPort
         case .passwordRequired: return .password
+        case .passphraseRequired: return .passphrase
         case .identityFileRequired: return .identityFile
         case .persistenceFailed: return nil
         }
@@ -130,7 +133,7 @@ public enum TunnelEditorError: Error, Equatable, LocalizedError, Sendable {
 }
 
 public enum TunnelEditorField: String, Sendable {
-    case name, hostname, hostPort, user, password, identityFile
+    case name, hostname, hostPort, user, password, passphrase, identityFile
     case listenHost, listenPort, targetHost, targetPort
 }
 
@@ -192,10 +195,11 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
         } catch {
             throw TunnelEditorError.persistenceFailed(error.localizedDescription)
         }
-        try Self.writeKeychainIfNeeded(
+        try Self.persistCredentialIfNeeded(
             auth: effectiveAuth,
             draft: draft,
             keychainRef: keychainRef,
+            previousLocation: nil,
             keychain: keychain
         )
         return tunnel.id
@@ -203,7 +207,8 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
 
     public func saveExisting(id: UUID, draft: TunnelEditorDraft) async throws {
         let effectiveAuth = Self.effectiveAuth(from: draft)
-        var refForKeychainWrite: String?
+        let newKeychainRef = Self.keychainRefIfNeeded(auth: effectiveAuth, draft: draft)
+        var previousLocation: CredentialLocation?
         do {
             try await store.updateTunnel(id: id) { t in
                 t.name = draft.name
@@ -213,29 +218,42 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                 t.maxRetries = draft.maxRetries
                 t.bindings = [Self.makeBinding(from: draft)]
                 if let host = t.host {
+                    previousLocation = Self.credentialLocation(
+                        auth: host.auth,
+                        hostname: host.hostname,
+                        port: host.port,
+                        user: host.user,
+                        keychainRef: host.keychainRef
+                    )
                     host.hostname = draft.hostname
                     host.port = draft.hostPort
                     host.user = draft.user
                     host.auth = effectiveAuth
                     host.identityFile = effectiveAuth.isPublicKey ? draft.identityFile : nil
-                    if Self.needsKeychainRef(auth: effectiveAuth) {
-                        if host.keychainRef == nil {
-                            host.keychainRef = Self.makeKeychainRef(draft: draft)
-                        }
-                        refForKeychainWrite = host.keychainRef
-                    } else {
-                        // 切成 agent / keyboardInteractive / publicKey(无 passphrase) 时清 ref
-                        host.keychainRef = nil
-                    }
+                    // endpoint 变更时 ref 也必须跟着更新。CredentialService 读密码
+                    // 会按新 user/host/port 组键；保留旧 ref 会把新密码写到永远不会读的 account。
+                    host.keychainRef = newKeychainRef
+                } else {
+                    // 容错：历史/损坏数据可能存在 host == nil 的 Tunnel。
+                    // 编辑保存应修复它，而不是静默报成功却什么都没做。
+                    t.host = HostAlias(
+                        hostname: draft.hostname,
+                        port: draft.hostPort,
+                        user: draft.user,
+                        auth: effectiveAuth,
+                        keychainRef: newKeychainRef,
+                        identityFile: effectiveAuth.isPublicKey ? draft.identityFile : nil
+                    )
                 }
             }
         } catch {
             throw TunnelEditorError.persistenceFailed(error.localizedDescription)
         }
-        try Self.writeKeychainIfNeeded(
+        try Self.persistCredentialIfNeeded(
             auth: effectiveAuth,
             draft: draft,
-            keychainRef: refForKeychainWrite,
+            keychainRef: newKeychainRef,
+            previousLocation: previousLocation,
             keychain: keychain
         )
     }
@@ -304,32 +322,88 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
         needsKeychainRef(auth: auth) ? makeKeychainRef(draft: draft) : nil
     }
 
-    /// 写 Keychain：password 走 `ssh:` 前缀 account；publicKey+passphrase 走 `passphrase:` 前缀 account。
-    /// **空输入不写入** —— 与 `loadExisting` "密码永不回显、空 = 保持原值" 语义对偶。
-    static func writeKeychainIfNeeded(
+    /// Keychain 位置不只取决于 auth，也取决于 endpoint / ref。
+    /// 用值类型先拍下编辑前位置，避免 HostAlias 就地 mutation 后丢失旧键。
+    private enum CredentialLocation: Equatable {
+        case password(account: String)
+        case passphrase(account: String)
+
+        var account: String {
+            switch self {
+            case .password(let account), .passphrase(let account): return account
+            }
+        }
+
+        func hasSameKind(as other: CredentialLocation) -> Bool {
+            switch (self, other) {
+            case (.password, .password), (.passphrase, .passphrase): return true
+            default: return false
+            }
+        }
+    }
+
+    private static func credentialLocation(
+        auth: AuthMethod,
+        hostname: String,
+        port: Int,
+        user: String,
+        keychainRef: String?
+    ) -> CredentialLocation? {
+        switch auth {
+        case .password:
+            return .password(account: CredentialAccountKey.password(user: user, host: hostname, port: port))
+        case .publicKey(let inKeychain):
+            guard inKeychain, let keychainRef, !keychainRef.isEmpty else { return nil }
+            return .passphrase(account: CredentialAccountKey.passphrase(host: hostname, ref: keychainRef))
+        case .agent, .keyboardInteractive:
+            return nil
+        }
+    }
+
+    /// 写入新 secret，或在 endpoint/ref 改变且表单留空时迁移旧 secret。
+    /// 旧 item 不删除：同一 endpoint 的凭证可能正被另一条 Tunnel 共享。
+    private static func persistCredentialIfNeeded(
         auth: AuthMethod,
         draft: TunnelEditorDraft,
         keychainRef: String?,
+        previousLocation: CredentialLocation?,
         keychain: KeychainStore
     ) throws {
+        let newLocation = credentialLocation(
+            auth: auth,
+            hostname: draft.hostname,
+            port: draft.hostPort,
+            user: draft.user,
+            keychainRef: keychainRef
+        )
+        guard let newLocation else { return }
+
+        let suppliedSecret: String?
         switch auth {
         case .password:
-            guard !draft.password.isEmpty, let ref = keychainRef else { return }
-            do {
-                try keychain.setString(draft.password, account: ref)
-            } catch {
-                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
-            }
+            suppliedSecret = draft.password.isEmpty ? nil : draft.password
         case .publicKey(let inKeychain):
-            guard inKeychain, !draft.passphrase.isEmpty, let ref = keychainRef else { return }
-            let account = CredentialAccountKey.passphrase(host: draft.hostname, ref: ref)
-            do {
-                try keychain.setString(draft.passphrase, account: account)
-            } catch {
-                throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
-            }
+            suppliedSecret = inKeychain && !draft.passphrase.isEmpty ? draft.passphrase : nil
         case .agent, .keyboardInteractive:
             return
+        }
+
+        do {
+            if let suppliedSecret {
+                try keychain.setString(suppliedSecret, account: newLocation.account)
+                return
+            }
+            guard let previousLocation,
+                  previousLocation.hasSameKind(as: newLocation),
+                  previousLocation.account != newLocation.account else { return }
+            do {
+                let previousSecret = try keychain.getString(account: previousLocation.account)
+                try keychain.setString(previousSecret, account: newLocation.account)
+            } catch KeychainError.notFound {
+                // 旧凭证本就不存在；保持既有“空 = 不写”行为。
+            }
+        } catch {
+            throw TunnelEditorError.persistenceFailed("Keychain: \(error.localizedDescription)")
         }
     }
 
@@ -406,7 +480,20 @@ public final class TunnelEditorViewModel: ObservableObject {
     /// **顺序敏感**：按用户从上往下填表的顺序返回**第一个**错误，
     /// 让 UI 逐字段引导用户修复，而不是一次性冒一堆红。
     public func validate() -> TunnelEditorError? {
-        Self.validate(draft: draft)
+        if let shapeError = Self.validate(draft: draft) {
+            return shapeError
+        }
+        // 编辑时空 secret = 保持 Keychain 旧值；新建时没有可保持的值，
+        // 且 App 没有注入 promptProvider，因此必须在保存前阻止不可连接的配置。
+        guard editingID == nil else { return nil }
+        switch draft.auth {
+        case .password where draft.password.isEmpty:
+            return .passwordRequired
+        case .publicKey where draft.usePassphrase && draft.passphrase.isEmpty:
+            return .passphraseRequired
+        default:
+            return nil
+        }
     }
 
     public static func validate(draft: TunnelEditorDraft) -> TunnelEditorError? {

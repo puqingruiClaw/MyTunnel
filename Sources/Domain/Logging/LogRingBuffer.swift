@@ -168,6 +168,7 @@ public enum LogRedactor {
 public struct LogRingHandler: LogHandler {
     public var metadata: Logger.Metadata = [:]
     public var logLevel: Logger.Level = .info
+    public var metadataProvider: Logger.MetadataProvider?
 
     private let buffer: LogRingBuffer
     private let label: String
@@ -184,25 +185,21 @@ public struct LogRingHandler: LogHandler {
         set { metadata[key] = newValue }
     }
 
-    public func log(
-        level: Logger.Level,
-        message: Logger.Message,
-        metadata: Logger.Metadata?,
-        source: String,
-        file: String,
-        function: String,
-        line: UInt
-    ) {
+    public func log(event: LogEvent) {
         // 抽取 tunnelID：约定 metadata["tunnelID"] = .string(uuid)
         var tunnelID: UUID?
-        let merged = self.metadata.merging(metadata ?? [:]) { _, new in new }
+        var merged = self.metadata
+        if let metadataProvider {
+            merged.merge(metadataProvider.get()) { _, new in new }
+        }
+        merged.merge(event.metadata ?? [:]) { _, new in new }
         if case .some(.string(let raw)) = merged["tunnelID"] {
             tunnelID = UUID(uuidString: raw)
         }
 
-        let redacted = LogRedactor.redact(message.description)
+        let redacted = LogRedactor.redact(event.message.description)
         let entry = LogEntry(
-            level: level,
+            level: event.level,
             label: label,
             message: redacted,
             tunnelID: tunnelID
@@ -213,15 +210,17 @@ public struct LogRingHandler: LogHandler {
         if var pass = passthrough {
             pass.metadata = self.metadata
             pass.logLevel = self.logLevel
-            pass.log(
-                level: level,
+            pass.metadataProvider = self.metadataProvider
+            pass.log(event: LogEvent(
+                level: event.level,
                 message: Logger.Message(stringLiteral: redacted),
-                metadata: metadata,
-                source: source,
-                file: file,
-                function: function,
-                line: line
-            )
+                error: event.error,
+                metadata: event.metadata,
+                source: event.source,
+                file: event.file,
+                function: event.function,
+                line: event.line
+            ))
         }
     }
 }
