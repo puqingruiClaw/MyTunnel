@@ -133,14 +133,20 @@ final class TunnelModelTests: XCTestCase {
         let ctx = container.mainContext
 
         let host = HostAlias(hostname: "gw.example", user: "svc")
-        let t1 = Tunnel(name: "t1", kind: .local, host: host)
-        let t2 = Tunnel(name: "t2", kind: .dynamic, host: host)
+        let t1 = Tunnel(name: "t1", kind: .local)
+        let t2 = Tunnel(name: "t2", kind: .dynamic)
         ctx.insert(host)
         ctx.insert(t1)
         ctx.insert(t2)
+        // SwiftData 1.0 only updates the in-memory inverse reliably when both
+        // sides have been registered before the relationship is assigned.
+        t1.host = host
+        t2.host = host
         try ctx.save()
 
-        XCTAssertEqual(host.tunnelsUsingAsHost.count, 2,
+        let verifyContext = ModelContext(container)
+        let persistedHost = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<HostAlias>()).first)
+        XCTAssertEqual(persistedHost.tunnelsUsingAsHost.count, 2,
                        "@Relationship(inverse:) 应把 t1/t2 反向绑定到 host.tunnelsUsingAsHost")
     }
 
@@ -150,15 +156,20 @@ final class TunnelModelTests: XCTestCase {
         let ctx = container.mainContext
 
         let tag = Tag(name: "temp", color: "#111111")
-        let tunnel = Tunnel(name: "t", kind: .local, tags: [tag])
+        let tunnel = Tunnel(name: "t", kind: .local)
         ctx.insert(tag)
         ctx.insert(tunnel)
+        tunnel.tags = [tag]
         try ctx.save()
 
         ctx.delete(tag)
         try ctx.save()
 
-        XCTAssertEqual(tunnel.tags.count, 0,
+        // SwiftData 1.0 may keep the deleted object in an already-loaded array;
+        // verify the relationship through a fresh context instead.
+        let verifyContext = ModelContext(container)
+        let persistedTunnel = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<Tunnel>()).first)
+        XCTAssertEqual(persistedTunnel.tags.count, 0,
                        "deleteRule: .nullify 语义：删 Tag 不删 Tunnel，但把关联清空")
     }
 

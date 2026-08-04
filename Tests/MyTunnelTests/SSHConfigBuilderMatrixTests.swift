@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import MyTunnelDomain
 @testable import MyTunnelSSH
@@ -10,6 +11,24 @@ import XCTest
 /// 这里只锁定"什么 kind + 什么 auth → 得到什么 [SSHConnectionConfig](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift)"的形态。
 @available(macOS 14, *)
 final class SSHConfigBuilderMatrixTests: XCTestCase {
+
+    /// SwiftData 1.0 needs a live schema before detached models with
+    /// relationships can be constructed, even for pure mapping tests.
+    private var modelContainer: ModelContainer?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        modelContainer = try ModelContainer(
+            for: TunnelSchema.makeSchema(),
+            configurations: [config]
+        )
+    }
+
+    override func tearDownWithError() throws {
+        modelContainer = nil
+        try super.tearDownWithError()
+    }
 
     // MARK: - Matrix cells (3 × 2 = 6)
 

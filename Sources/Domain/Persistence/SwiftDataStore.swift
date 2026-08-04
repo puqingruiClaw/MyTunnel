@@ -238,6 +238,15 @@ public actor SwiftDataStore {
         guard let tag = try fetchOrThrow(descriptor, op: "deleteTag.locate(\(id))").first else {
             throw StoreError.notFound(id: id)
         }
+
+        // SwiftData 1.0 can leave an already-loaded to-many relationship stale
+        // after applying a nullify delete rule. Remove the association explicitly
+        // so callers observing this context see the same state that is persisted.
+        let tunnels = try fetchOrThrow(FetchDescriptor<Tunnel>(), op: "deleteTag.resolveTunnels(\(id))")
+        for tunnel in tunnels where tunnel.tags.contains(where: { $0.id == id }) {
+            tunnel.tags.removeAll { $0.id == id }
+        }
+
         context.delete(tag)
         try saveOrThrow(op: "deleteTag(\(id))")
     }
