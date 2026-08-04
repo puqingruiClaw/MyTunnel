@@ -232,7 +232,11 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                     host.identityFile = effectiveAuth.isPublicKey ? draft.identityFile : nil
                     // endpoint 变更时 ref 也必须跟着更新。CredentialService 读密码
                     // 会按新 user/host/port 组键；保留旧 ref 会把新密码写到永远不会读的 account。
-                    host.keychainRef = newKeychainRef
+                    // macOS 14 的首版 SwiftData 对已跟踪模型的冗余赋值很脆弱；
+                    // endpoint 未变时不要把相同 optional 再写一遍。
+                    if host.keychainRef != newKeychainRef {
+                        host.keychainRef = newKeychainRef
+                    }
                 } else {
                     // 容错：历史/损坏数据可能存在 host == nil 的 Tunnel。
                     // 编辑保存应修复它，而不是静默报成功却什么都没做。
