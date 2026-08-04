@@ -208,9 +208,22 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
     public func saveExisting(id: UUID, draft: TunnelEditorDraft) async throws {
         let effectiveAuth = Self.effectiveAuth(from: draft)
         let newKeychainRef = Self.keychainRefIfNeeded(auth: effectiveAuth, draft: draft)
-        var previousLocation: CredentialLocation?
+        let previousLocation: CredentialLocation?
         do {
-            try await store.updateTunnel(id: id) { t in
+            previousLocation = try await store.updateTunnel(id: id) { t in
+                let locationBeforeEdit: CredentialLocation?
+                if let host = t.host {
+                    locationBeforeEdit = Self.credentialLocation(
+                        auth: host.auth,
+                        hostname: host.hostname,
+                        port: host.port,
+                        user: host.user,
+                        keychainRef: host.keychainRef
+                    )
+                } else {
+                    locationBeforeEdit = nil
+                }
+
                 t.name = draft.name
                 t.kind = draft.kind
                 t.autoStart = draft.autoStart
@@ -218,13 +231,6 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                 t.maxRetries = draft.maxRetries
                 t.bindings = [Self.makeBinding(from: draft)]
                 if let host = t.host {
-                    previousLocation = Self.credentialLocation(
-                        auth: host.auth,
-                        hostname: host.hostname,
-                        port: host.port,
-                        user: host.user,
-                        keychainRef: host.keychainRef
-                    )
                     host.hostname = draft.hostname
                     host.port = draft.hostPort
                     host.user = draft.user
@@ -232,8 +238,7 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                     host.identityFile = effectiveAuth.isPublicKey ? draft.identityFile : nil
                     // endpoint 变更时 ref 也必须跟着更新。CredentialService 读密码
                     // 会按新 user/host/port 组键；保留旧 ref 会把新密码写到永远不会读的 account。
-                    // macOS 14 的首版 SwiftData 对已跟踪模型的冗余赋值很脆弱；
-                    // endpoint 未变时不要把相同 optional 再写一遍。
+                    // endpoint 未变时也无需对已跟踪模型做冗余赋值。
                     if host.keychainRef != newKeychainRef {
                         host.keychainRef = newKeychainRef
                     }
@@ -249,6 +254,7 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
                         identityFile: effectiveAuth.isPublicKey ? draft.identityFile : nil
                     )
                 }
+                return locationBeforeEdit
             }
         } catch {
             throw TunnelEditorError.persistenceFailed(error.localizedDescription)
@@ -328,7 +334,7 @@ public struct TunnelEditorStoreBackend: TunnelEditorBackend {
 
     /// Keychain 位置不只取决于 auth，也取决于 endpoint / ref。
     /// 用值类型先拍下编辑前位置，避免 HostAlias 就地 mutation 后丢失旧键。
-    private enum CredentialLocation: Equatable {
+    private enum CredentialLocation: Equatable, Sendable {
         case password(account: String)
         case passphrase(account: String)
 

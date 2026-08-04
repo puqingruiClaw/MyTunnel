@@ -153,11 +153,18 @@ public actor SwiftDataStore {
     }
 
     /// 更新 Tunnel：闭包内直接改属性（`@Model` 会自动追踪）。写入后同步刷 `updatedAt`。
-    public func updateTunnel(id: UUID, mutate: (Tunnel) -> Void) throws {
+    /// 闭包可返回一份 `Sendable` 值快照，让调用方不需从 store actor 内部
+    /// 去 mutation 一个外层 captured var。
+    @discardableResult
+    public func updateTunnel<Result: Sendable>(
+        id: UUID,
+        mutate: (Tunnel) -> Result
+    ) throws -> Result {
         let tunnel = try fetchTunnel(id: id)
-        mutate(tunnel)
+        let result = mutate(tunnel)
         tunnel.updatedAt = .now
         try saveOrThrow(op: "updateTunnel(\(id))")
+        return result
     }
 
     /// 删除单条 Tunnel。若 UUID 不存在则抛 `.notFound`（幂等语义留给上层决定）。
