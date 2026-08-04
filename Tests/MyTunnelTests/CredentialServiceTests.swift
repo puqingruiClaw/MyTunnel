@@ -335,9 +335,9 @@ func XCTAssertThrowsErrorAsync<T>(
 final class StubPromptProvider: CredentialPromptProviding, @unchecked Sendable {
     enum Mode {
         case returns(String)
-        case throws_(CredentialServiceError)
+        case failure(CredentialServiceError)
 
-        static func `throws`(_ e: CredentialServiceError) -> Mode { .throws_(e) }
+        static func `throws`(_ error: CredentialServiceError) -> Mode { .failure(error) }
     }
 
     private let lock = NSLock()
@@ -359,7 +359,7 @@ final class StubPromptProvider: CredentialPromptProviding, @unchecked Sendable {
         lock.unlock()
         switch mode {
         case .returns(let s): return s
-        case .throws_(let e): throw e
+        case .failure(let error): throw error
         }
     }
 }

@@ -377,12 +377,12 @@ public actor LibSSH2Engine: SSHEngine {
             )
         }
 
-        var prev: UnsafeMutablePointer<libssh2_agent_publickey>? = nil
+        var prev: UnsafeMutablePointer<libssh2_agent_publickey>?
         var lastErr: Int32 = 0
         var attempts = 0
 
         while true {
-            var cur: UnsafeMutablePointer<libssh2_agent_publickey>? = nil
+            var cur: UnsafeMutablePointer<libssh2_agent_publickey>?
             let getRC = libssh2_agent_get_identity(agent, &cur, prev)
             if getRC == 1 {
                 // 1 表示"没有更多身份"—— libssh2 特殊约定

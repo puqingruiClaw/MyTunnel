@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import MyTunnelDomain
 @testable import MyTunnelSSH
@@ -10,6 +11,28 @@ import XCTest
 /// 这里只锁定"什么 kind + 什么 auth → 得到什么 [SSHConnectionConfig](file:///Users/puqingrui/workspace/Projects/MyTunnel/Sources/SSH/SSHEngine.swift)"的形态。
 @available(macOS 14, *)
 final class SSHConfigBuilderMatrixTests: XCTestCase {
+
+    /// SwiftData 1.0 needs a live schema before detached models with
+    /// relationships can be constructed, even for pure mapping tests.
+    private var modelContainer: ModelContainer?
+    private var modelContext: ModelContext?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: TunnelSchema.makeSchema(),
+            configurations: [config]
+        )
+        modelContainer = container
+        modelContext = ModelContext(container)
+    }
+
+    override func tearDownWithError() throws {
+        modelContext = nil
+        modelContainer = nil
+        try super.tearDownWithError()
+    }
 
     // MARK: - Matrix cells (3 × 2 = 6)
 
@@ -104,7 +127,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
     }
 
     func testHostMissingRejected() {
-        let t = Tunnel(name: "x", kind: .local, host: nil, bindings: [])
+        let t = makeContextTunnel(name: "x", kind: .local, host: nil, bindings: [])
         XCTAssertThrowsError(try SSHConfigBuilder.build(tunnel: t, credential: passwordCred())) { err in
             XCTAssertEqual(err as? SSHConfigBuildError, .hostMissing)
         }
@@ -127,7 +150,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
     func testBuildMapsSingleJumpHopWithHostAliasUser() throws {
         let host = HostAlias(hostname: "target.internal", port: 22, user: "deploy", auth: .password)
         let bastion = HostAlias(hostname: "bastion.example", port: 2222, user: "alice", auth: .password)
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "via-bastion",
             kind: .local,
             host: host,
@@ -154,7 +177,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         let h1 = HostAlias(hostname: "hop1", port: 22, user: "u1", auth: .password)
         let h2 = HostAlias(hostname: "hop2", port: 2222, user: "u2", auth: .password)
         let h3 = HostAlias(hostname: "hop3", port: 22, user: "u3", auth: .password)
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "3-hops",
             kind: .local,
             host: host,
@@ -176,7 +199,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
     func testBuildRejectsInvalidJumpEndpoint() {
         let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .password)
         let badHop = HostAlias(hostname: "  ", port: 22, user: "u", auth: .password)
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "bad-jump",
             kind: .local,
             host: host,
@@ -196,7 +219,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
     func testBuildMapsPrivateKeyCredentialAcrossJumpChain() throws {
         let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .publicKey(passphraseInKeychain: true))
         let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user", auth: .publicKey(passphraseInKeychain: true))
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "pk-jump",
             kind: .local,
             host: host,
@@ -223,7 +246,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         let host = HostAlias(hostname: "target", port: 22, user: "svc", auth: .password)
         let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
                             auth: .publicKey(passphraseInKeychain: false))
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "heterogeneous-auth",
             kind: .local,
             host: host,
@@ -248,7 +271,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
                             auth: .publicKey(passphraseInKeychain: false),
                             identityFile: URL(fileURLWithPath: "/keys/bastion"))
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "different-identity",
             kind: .local,
             host: host,
@@ -276,7 +299,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
         let hop = HostAlias(hostname: "gw", port: 22, user: "gw-user",
                             auth: .publicKey(passphraseInKeychain: false),
                             identityFile: nil) // 沿用主 key
-        let tunnel = Tunnel(
+        let tunnel = makeContextTunnel(
             name: "shared-key",
             kind: .local,
             host: host,
@@ -289,6 +312,33 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Register both sides before assigning relationships. SwiftData 1.0
+    /// otherwise traps when a mapping test reads a detached relationship.
+    private func makeContextTunnel(
+        name: String,
+        kind: TunnelKind,
+        host: HostAlias?,
+        jumpChain: [HostAlias] = [],
+        bindings: [ForwardBinding]
+    ) -> Tunnel {
+        guard let modelContext else {
+            preconditionFailure("setUpWithError must create a model context")
+        }
+
+        if let host {
+            modelContext.insert(host)
+        }
+        for hop in jumpChain {
+            modelContext.insert(hop)
+        }
+
+        let tunnel = Tunnel(name: name, kind: kind, bindings: bindings)
+        modelContext.insert(tunnel)
+        tunnel.host = host
+        tunnel.setJumpChain(jumpChain)
+        return tunnel
+    }
 
     private func makeTunnel(
         kind: TunnelKind,
@@ -308,7 +358,7 @@ final class SSHConfigBuilderMatrixTests: XCTestCase {
             targetHost: targetHost,
             targetPort: targetPort
         )
-        return Tunnel(name: "t", kind: kind, host: host, bindings: [binding])
+        return makeContextTunnel(name: "t", kind: kind, host: host, bindings: [binding])
     }
 
     private func passwordCred() -> SSHCredential {

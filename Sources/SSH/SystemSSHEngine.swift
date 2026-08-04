@@ -249,8 +249,7 @@ public final class SystemSSHEngine: SSHEngine, @unchecked Sendable {
         if trimmed.contains("Connection refused")
             || trimmed.contains("No route to host")
             || trimmed.contains("Could not resolve hostname")
-            || trimmed.contains("Connection timed out")
-        {
+            || trimmed.contains("Connection timed out") {
             return .failed(.connectFailed(underlying: trimmed))
         }
         if trimmed.contains("bind: Address already in use")

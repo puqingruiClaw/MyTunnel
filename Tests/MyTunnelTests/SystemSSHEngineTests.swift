@@ -208,8 +208,9 @@ final class SystemSSHEngineTests: XCTestCase {
             "Authenticated to example.com ([1.2.3.4]:22) using \"publickey\".",
             pendingForwards: []
         )
-        if case .authenticated = evt { /* ok */ }
-        else { XCTFail("expected .authenticated, got \(String(describing: evt))") }
+        if case .authenticated = evt { /* ok */ } else {
+            XCTFail("expected .authenticated, got \(String(describing: evt))")
+        }
     }
 
     func testParsePermanentlyAddedLine() {
@@ -217,8 +218,9 @@ final class SystemSSHEngineTests: XCTestCase {
             "Warning: Permanently added 'example.com' (ED25519) to the list of known hosts.",
             pendingForwards: []
         )
-        if case .handshakeCompleted = evt { /* ok */ }
-        else { XCTFail("expected .handshakeCompleted, got \(String(describing: evt))") }
+        if case .handshakeCompleted = evt { /* ok */ } else {
+            XCTFail("expected .handshakeCompleted, got \(String(describing: evt))")
+        }
     }
 
     func testParsePermissionDeniedLine() {
@@ -227,8 +229,9 @@ final class SystemSSHEngineTests: XCTestCase {
             pendingForwards: []
         )
         if case let .failed(err) = evt,
-           case .authenticationFailed = err { /* ok */ }
-        else { XCTFail("expected .failed(.authenticationFailed), got \(String(describing: evt))") }
+           case .authenticationFailed = err { /* ok */ } else {
+            XCTFail("expected .failed(.authenticationFailed), got \(String(describing: evt))")
+        }
     }
 
     func testParseConnectionRefusedLine() {
@@ -237,8 +240,9 @@ final class SystemSSHEngineTests: XCTestCase {
             pendingForwards: []
         )
         if case let .failed(err) = evt,
-           case .connectFailed = err { /* ok */ }
-        else { XCTFail("expected .failed(.connectFailed), got \(String(describing: evt))") }
+           case .connectFailed = err { /* ok */ } else {
+            XCTFail("expected .failed(.connectFailed), got \(String(describing: evt))")
+        }
     }
 
     func testParseHostKeyMismatchLine() {
@@ -247,8 +251,9 @@ final class SystemSSHEngineTests: XCTestCase {
             pendingForwards: []
         )
         if case let .failed(err) = evt,
-           case .hostKeyMismatch = err { /* ok */ }
-        else { XCTFail("expected .failed(.hostKeyMismatch), got \(String(describing: evt))") }
+           case .hostKeyMismatch = err { /* ok */ } else {
+            XCTFail("expected .failed(.hostKeyMismatch), got \(String(describing: evt))")
+        }
     }
 
     func testParseBindInUseLine() {
@@ -309,8 +314,9 @@ final class SystemSSHEngineTests: XCTestCase {
             try await engine.connect(cfg)
             XCTFail("password credential should be rejected in spike")
         } catch let error as SSHEngineError {
-            if case .notImplemented = error { /* ok */ }
-            else { XCTFail("expected .notImplemented, got \(error)") }
+            if case .notImplemented = error { /* ok */ } else {
+                XCTFail("expected .notImplemented, got \(error)")
+            }
         } catch {
             XCTFail("unexpected error type: \(error)")
         }
@@ -342,8 +348,9 @@ final class SystemSSHEngineTests: XCTestCase {
             // —— 但 process 应最终异常退出。手动等一下再断言。
             try? await Task.sleep(nanoseconds: 3_000_000_000)
         } catch let error as SSHEngineError {
-            if case .processFailed = error { /* ok */ }
-            else { XCTFail("expected .processFailed, got \(error)") }
+            if case .processFailed = error { /* ok */ } else {
+                XCTFail("expected .processFailed, got \(error)")
+            }
         } catch {
             XCTFail("unexpected error: \(error)")
         }

@@ -133,7 +133,7 @@ public enum LogRedactor {
             // 常见 key=value（=/: 后允许空格 & 引号），值到下一空白/换行/引号止。
             // 关键点：允许 keyword 前后**各带一个可选引号**（JSON `"password": "xxx"` 场景），
             // 否则 `"password"` 里的右引号会让 `\s*[:=]` 失配。
-            #"(?i)"?(password|passphrase|passwd|secret|token|api[_-]?key)"?\s*[:=]\s*(\"[^\"]*\"|'[^']*'|\S+)"#,
+            #"(?i)"?(password|passphrase|passwd|secret|token|api[_-]?key)"?\s*[:=]\s*(\"[^\"]*\"|'[^']*'|\S+)"#
         ]
         return raw.compactMap { try? NSRegularExpression(pattern: $0) }
     }()
@@ -194,7 +194,7 @@ public struct LogRingHandler: LogHandler {
         line: UInt
     ) {
         // 抽取 tunnelID：约定 metadata["tunnelID"] = .string(uuid)
-        var tunnelID: UUID? = nil
+        var tunnelID: UUID?
         let merged = self.metadata.merging(metadata ?? [:]) { _, new in new }
         if case .some(.string(let raw)) = merged["tunnelID"] {
             tunnelID = UUID(uuidString: raw)

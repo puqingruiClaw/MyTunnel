@@ -109,7 +109,9 @@ final class SwiftDataStoreTests: XCTestCase {
     func testDeleteTagNullifiesTunnelTagAssociation() async throws {
         let store = try await makeStore()
 
-        let tag = try await store.upsertTag(name: "temp")
+        // Build one detached graph and insert its root. Mixing a context-bound
+        // tag with a detached tunnel is rejected by SwiftData 1.0.
+        let tag = Tag(name: "temp")
         let tunnel = Tunnel(name: "t", kind: .local, tags: [tag])
         let tid = tunnel.id
         _ = try await store.createTunnel(tunnel)
@@ -140,14 +142,13 @@ final class SwiftDataStoreTests: XCTestCase {
     func testCountsReflectsCurrentState() async throws {
         let store = try await makeStore()
         let host = HostAlias(hostname: "gw", user: "u")
-        let tag = try await store.upsertTag(name: "prod")
+        let tag = Tag(name: "prod")
         let tunnel = Tunnel(name: "t", kind: .local, host: host, tags: [tag])
-        _ = try await store.createHost(host)
+        // Inserting the graph root registers its new related models as well.
         _ = try await store.createTunnel(tunnel)
 
         let (tunnels, hosts, tags) = try await store.counts()
         XCTAssertEqual(tunnels, 1)
-        // host 既显式 createHost 又通过 tunnel.host 关联；SwiftData 不会重复登记，仍是 1
         XCTAssertEqual(hosts, 1)
         XCTAssertEqual(tags, 1)
     }
