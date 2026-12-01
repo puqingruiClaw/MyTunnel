@@ -4,9 +4,11 @@
 
 MyTunnel 0.1.1 的应用、测试和打包均使用 Cargo。旧 Swift 工程已退役，Rust 应用继续支持导入旧版数据库。[使用指南](docs/guides/rust-app.md)
 
+本地使用 `make test`、`make lint` 和 `python3 scripts/test-rust-ssh.py` 验证 Rust。
+
 ## 待办
 
-GitHub Actions 的 Rust 检查暂缓迁移。现有工作流仍调用 SwiftPM，旧工程移除后会因缺少 `Package.swift` 而构建失败。本地使用 `make test`、`make lint` 和 `python3 scripts/test-rust-ssh.py` 验证 Rust。Developer ID 签名及 Apple 公证待后续发布阶段处理。
+Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 已知限制
 
@@ -14,6 +16,7 @@ GitHub Actions 的 Rust 检查暂缓迁移。现有工作流仍调用 SwiftPM，
 
 ## 最近完成
 
+- 2026-12-01 22:58 移除旧 Swift 构建、测试和 SwiftLint 的 GitHub Actions 工作流及专用配置。
 - 2026-12-01 22:54 移除 42 个 Swift 源文件、18 个 Swift 测试、SwiftPM 清单和 SwiftFormat 配置，保留 Docker SSH 测试夹具。退役前的完整工程可从 Git 提交 `dbbb813` 查阅。
 - 2026-12-01 22:53 已归档 Swift Beta 的设计、计划、变更记录、使用指南与架构决策，并更新 Rust 打包及本地 Docker SSH 测试说明。[历史设计](docs/archive/swift-beta/DESIGN.md) · [Rust 重构验收方案](docs/archive/2026-12-01-rust-rewrite.md)
 - 2026-12-01 22:29 为 MyTunnel 设计石墨黑与雾银色隧道图标，打包脚本从项目 PNG 母版生成应用图标。
