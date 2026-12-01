@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # scripts/make-app.sh
 #
-# 把 SwiftPM 产出的裸可执行 `.build/release/MyTunnel` 打包为标准 macOS
-# `.app` bundle，产物落到 `dist/MyTunnel.app`。默认走 ad-hoc 签名，
+# 把 Cargo 产出的 `mytunnel` 打包为标准 macOS
+# `.app` bundle，产物落到 `dist/rust/MyTunnel.app`。默认走 ad-hoc 签名，
 # 用于**本机自用 + 开发联调**；正式分发要走 Sprint 7 T7.1-T7.4 的
 # codesign + notarize + DMG 完整链路（见 [PLAN.md § Sprint 7](../PLAN.md)）。
 #
 # 用法：
 #   scripts/make-app.sh           # 完整流程：build + bundle + adhoc sign
-#   scripts/make-app.sh --no-build  # 跳过 swift build（假设已有 release 产物）
+#   scripts/make-app.sh --no-build  # 跳过 cargo build（假设已有 release 产物）
 #   scripts/make-app.sh --open      # 打包完成后 `open` 拉起应用
-#   scripts/make-app.sh --clean     # 先清空 dist/
+#   scripts/make-app.sh --clean     # 先清理 Rust 打包输出
 #
 # 环境变量：
 #   BUNDLE_ID     覆盖 CFBundleIdentifier（默认 com.mytunnel.app）
-#   APP_VERSION   覆盖 CFBundleShortVersionString（默认取 CHANGELOG 或 dev）
+#   APP_VERSION   覆盖 CFBundleShortVersionString（默认取 Cargo 包版本）
 #   BUILD_NUMBER  覆盖 CFBundleVersion（默认取 git rev-count）
 #   CODESIGN_ID   覆盖签名身份（默认 "-" 即 adhoc）
 
@@ -27,7 +27,7 @@ cd "$ROOT_DIR"
 APP_NAME="MyTunnel"
 EXECUTABLE_NAME="MyTunnel"
 DEFAULT_BUNDLE_ID="com.mytunnel.app"
-DIST_DIR="dist"
+DIST_DIR="dist/rust"
 APP_DIR="${DIST_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
@@ -53,10 +53,7 @@ done
 # --- 版本号推导 ---
 BUNDLE_ID="${BUNDLE_ID:-$DEFAULT_BUNDLE_ID}"
 if [[ -z "${APP_VERSION:-}" ]]; then
-  # 从 CHANGELOG 首个 `## [x.y.z]` 抓一次；抓不到给 "0.0.0-dev"
-  APP_VERSION="$(grep -m1 -oE '^\## \[[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md 2>/dev/null \
-    | sed -E 's/^## \[//' || true)"
-  APP_VERSION="${APP_VERSION:-0.0.0-dev}"
+  APP_VERSION="$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)"
 fi
 if [[ -z "${BUILD_NUMBER:-}" ]]; then
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -76,15 +73,14 @@ echo
 
 # --- 1. build ---
 if [[ "$DO_BUILD" == "1" ]]; then
-  echo "▶ swift build -c release"
-  swift build -c release
+  echo "▶ cargo build --release --locked"
+  MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}" cargo build --release --locked
 fi
 
-BIN_PATH="$(swift build -c release --show-bin-path)"
-SRC_EXEC="${BIN_PATH}/${EXECUTABLE_NAME}"
+BIN_PATH="$(cargo metadata --offline --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release"
+SRC_EXEC="${BIN_PATH}/mytunnel"
 if [[ ! -x "$SRC_EXEC" ]]; then
-  echo "❌ 找不到可执行文件：$SRC_EXEC" >&2
-  echo "   请先运行 'swift build -c release'（或去掉 --no-build）" >&2
+  echo "找不到 Rust 可执行文件：$SRC_EXEC" >&2
   exit 1
 fi
 
@@ -106,7 +102,7 @@ chmod +x "${MACOS_DIR}/${EXECUTABLE_NAME}"
 # 关键字段说明：
 # - CFBundleIdentifier：必须存在，否则 UNUserNotificationCenter.current() 会抛
 #   NSInternalInconsistencyException（本项目 Sprint 5 review followup 遇到过）。
-# - LSMinimumSystemVersion 14.0：Package.swift .macOS(.v14)，SwiftData 前置。
+# - LSMinimumSystemVersion 14.0：与 Rust 发布构建的 deployment target 对齐。
 # - LSUIElement=false：显示 Dock 图标 + 主窗口；MenuBarExtra 在 macOS 14 上
 #   即使 LSUIElement=false 也会渲染菜单栏图标，两者可并存。
 # - NSHumanReadableCopyright：占位。

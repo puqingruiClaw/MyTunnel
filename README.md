@@ -1,89 +1,40 @@
 # MyTunnel
 
-> 一款面向 macOS 的原生 SSH 端口转发管理工具。当前处于 **Beta β（Sprint S5 已完成）**。
+MyTunnel 是用 Rust 和 AppKit 编写的 macOS 原生 SSH 隧道管理器。它调用系统 OpenSSH，可以沿用终端里配好的主机别名、私钥和跳板，并在菜单栏管理多条隧道。
 
-安装、创建隧道与故障排查请参阅 [MyTunnel 用户指南](docs/USER_GUIDE.md)。
-
-## 项目状态
-
-| 阶段 | 状态 |
-| --- | --- |
-| S0 · 环境与脚手架 | ✅ 完成 |
-| S1 · M0 技术验证 | ✅ 完成（T1.1-T1.4 含运行时验证；见 [PLAN.md](PLAN.md) & [CHANGELOG.md](CHANGELOG.md)） |
-| S2-S3 · MVP | ✅ 完成 |
-| S4-S5 · Beta | ✅ 完成 |
-| S6-S7 · v1.0 | ⏳ 未开始 |
-
-详细计划见 [PLAN.md](./PLAN.md)，设计见 [DESIGN.md](./DESIGN.md)，架构决策见 [docs/adr/](./docs/adr/000-index.md)。
+![MyTunnel 主窗口：按名称、主机或标签查找隧道，查看转发规则并启停连接](docs/guides/rust-main-window.png)
 
 ## 快速开始
 
-### 环境要求
-- macOS 14 Sonoma 及以上
-- **Xcode 15+**（必需 — 提供 XCTest 与 App Bundling；Command Line Tools 只能编译库，不能跑测试和 App）
-- Swift 5.9+
+从源码构建需要 macOS 14 或更高版本、Xcode 命令行工具，以及 Rust 1.89 或更高版本。在仓库根目录执行以下命令，即可用发布配置构建并打开应用。
 
-### 编译与运行
-
-```bash
-# 拉取依赖
-swift package resolve
-
-# 编译（Command Line Tools 也可）
-swift build
-
-# 运行 —— 需 Xcode 或经 xcodebuild 打成 .app
-swift run MyTunnel
+```sh
+make app-open
 ```
 
-### 用 Xcode 打开
-```bash
-open Package.swift
-```
-Xcode 会把 SwiftPM 包识别为工程，选 `MyTunnel` scheme 后 `⌘R` 即可运行。
+已有 `MyTunnel.app` 的用户可以直接打开应用。若要生成可拖入「应用程序」的安装镜像，运行 `make dmg`，产物位于 `dist/rust/`。0.1.0 已在 Apple Silicon 上验证，本地构建默认使用 ad-hoc 签名，尚未经 Apple 公证。
 
-### 运行测试
-```bash
-swift test
-```
+## 连接第一条隧道
 
-### 测试用 sshd 靶机（S1 起）
-后续 SSH Spike / 端到端测试需要一个隔离的 sshd 服务器。我们用 Docker 在本地起，**产物 App 与 Docker 无关**。
+1. 在「文件 → 导入 SSH 配置」中选择可信的 SSH 配置文件，例如 `~/.ssh/config`。MyTunnel 保留别名和文件路径，连接时由 OpenSSH 读取 `Include`、`ProxyJump` 和身份配置。
+2. 已有 `LocalForward`、`RemoteForward` 或 `DynamicForward` 的主机可直接连接。若只有主机别名，点击「编辑」添加规则。例如，`L 127.0.0.1 15432 db.internal 5432` 会通过该主机把本机端口 15432 转发到数据库。
+3. 点击「连接」。对于上述示例，数据库客户端连接 `127.0.0.1:15432` 即可。关闭主窗口后，仍可从菜单栏查看状态、停止或重连。
 
-前置：安装并启动 [Docker Desktop](https://www.docker.com/products/docker-desktop/)。
+新配置默认要求主机密钥已登记。第一次连接新主机时，应先核对指纹。密码和私钥口令保存在 macOS 登录钥匙串。详细操作见[使用指南](docs/guides/rust-app.md)。
 
-```bash
-make sshd-up      # 启动 sshd + target-http 容器，等待 healthy
-make sshd-smoke   # ssh 冒烟：应输出 "hello-from-mytunnel-test"
-make sshd-logs    # 跟随 sshd 日志
-make sshd-down    # 停止并清理
-```
+## 从旧版或 Core Tunnel 迁移
 
-底层等价命令见 [scripts/test-sshd.sh](./scripts/test-sshd.sh) 与 [docker-compose.test.yml](./docker-compose.test.yml)。测试固件（预置密钥、host key、known_hosts）在 [Tests/Fixtures/](./Tests/Fixtures/README.md)。
+旧版 MyTunnel 用户可先退出 Swift 版，再从「文件 → 导入旧版 MyTunnel 配置」选择 `store.sqlite`。新版只读导入已配置的隧道，数据单独保存。[旧版迁移说明](docs/guides/rust-app.md#从旧版-mytunnel-迁移)
 
-### Lint
-```bash
-brew install swiftlint swiftformat   # 首次
-swiftlint lint --strict
-swiftformat --lint .
-```
+从 Core Tunnel 切换时，可复用已有的 OpenSSH 配置，或手工创建本地、远程和 SOCKS 转发。当前版本尚不支持 `.coretunnel` 专有备份、云同步和 AppleScript 自动化。
 
-## 目录结构
+## 开发与验证
 
-```
-Sources/
-├── App/           # 应用入口、AppDelegate、AppState
-├── UI/            # SwiftUI 视图（MainWindow / MenuBar / ...）
-├── Domain/        # 领域模型、TunnelManager、Supervisor（S2+ 填充）
-├── SSH/           # SSH 引擎抽象与实现（S1 填充）
-├── Persistence/   # SwiftData 存储（S2 填充）
-├── Platform/      # Keychain、NetworkMonitor 等（S2+ 填充）
-Tests/
-└── MyTunnelTests/
-```
+| 命令 | 用途 |
+| --- | --- |
+| `cargo run --locked` | 运行开发版 |
+| `make test` | 运行 Rust 单元测试 |
+| `make lint` | 检查 rustfmt 与 Clippy |
+| `python3 scripts/test-rust-ssh.py` | 启动隔离的本机测试服务，验证真实 SSH 数据传输和认证。测试用 Python 环境需要 `asyncssh` 和 `bcrypt`。 |
 
-模块划分严格对应 [DESIGN.md 4.2](./DESIGN.md#42-模块划分swift-package-目录建议)。
-
-## 后续里程碑
-
-参见 [PLAN.md · Sprint 1](./PLAN.md)。
+[项目进度与验证](ROADMAP.md) · [开发约定](AGENTS.md) · [旧版 Swift 使用指南](docs/USER_GUIDE.md)

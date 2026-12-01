@@ -21,8 +21,14 @@ Packages/
 # Env
 .env
 .env.*
+!.env.example
+
+# Local AI workspace
+.tmp/
+.claude/settings.local.json
 
 # Coverage / logs
+/target/
 *.log
 *.xcresult
 coverage/
