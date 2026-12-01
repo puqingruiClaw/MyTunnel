@@ -39,4 +39,4 @@ make app-open
 | `make lint` | 检查 rustfmt 与 Clippy |
 | `python3 scripts/test-rust-ssh.py` | 启动隔离的本机测试服务，验证真实 SSH 数据传输和认证。测试用 Python 环境需要 `asyncssh` 和 `bcrypt`。 |
 
-[项目进度与验证](ROADMAP.md) · [开发约定](AGENTS.md) · [旧版 Swift 使用指南](docs/USER_GUIDE.md)
+[项目进度与验证](ROADMAP.md) · [开发约定](AGENTS.md)

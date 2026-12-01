@@ -8,8 +8,8 @@ MyTunnel 是面向 macOS 14 及以上的 SSH 端口转发管理器。现行应�
 | --- | --- |
 | `rust/` | 应用入口、原生界面、配置存储、SSH 生命周期、登录钥匙串及会话记录。模块依赖见 [Cargo.toml](Cargo.toml)。 |
 | `scripts/` | 应用与 DMG 打包、SSH 集成测试。 |
-| `Sources/`、`Tests/` | 旧版 Swift 实现与测试，用于核对升级兼容性。 |
-| `docs/` | 使用指南、架构决策和阶段方案。 |
+| `Tests/Fixtures/` | 本地 Docker SSH 测试服务使用的固定密钥和配置，供 `make sshd-smoke` 验证。 |
+| `docs/` | 现行使用指南位于 `guides/`，旧设计、版本说明和已落地方案位于 `archive/`。 |
 
 ## 工程约定
 
@@ -26,4 +26,4 @@ MyTunnel 是面向 macOS 14 及以上的 SSH 端口转发管理器。现行应�
 
 ## 文档入口
 
-[使用指南](docs/guides/rust-app.md) · [项目进度与验证](ROADMAP.md) · [旧版设计](DESIGN.md)
+[使用指南](docs/guides/rust-app.md) · [从旧版迁移](docs/guides/rust-app.md#从旧版-mytunnel-迁移) · [项目进度与验证](ROADMAP.md) · [Swift Beta 设计归档](docs/archive/swift-beta/DESIGN.md)

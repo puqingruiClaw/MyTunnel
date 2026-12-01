@@ -3,8 +3,8 @@
 #
 # 把 Cargo 产出的 `mytunnel` 打包为标准 macOS
 # `.app` bundle，产物落到 `dist/rust/MyTunnel.app`。默认走 ad-hoc 签名，
-# 用于**本机自用 + 开发联调**；正式分发要走 Sprint 7 T7.1-T7.4 的
-# codesign + notarize + DMG 完整链路（见 [PLAN.md § Sprint 7](../PLAN.md)）。
+# 适合在本机运行和验证。可通过 CODESIGN_ID 指定其他签名身份。
+# 生成的应用可用 scripts/make-dmg.sh --no-build 打成安装镜像。
 #
 # 用法：
 #   scripts/make-app.sh           # 完整流程：build + bundle + adhoc sign
@@ -116,13 +116,11 @@ chmod +x "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
 # --- 4. 写 Info.plist ---
 # 关键字段说明：
-# - CFBundleIdentifier：必须存在，否则 UNUserNotificationCenter.current() 会抛
-#   NSInternalInconsistencyException（本项目 Sprint 5 review followup 遇到过）。
+# - CFBundleIdentifier 用于系统识别应用和处理其通知。
 # - LSMinimumSystemVersion 14.0：与 Rust 发布构建的 deployment target 对齐。
-# - LSUIElement=false：显示 Dock 图标 + 主窗口；MenuBarExtra 在 macOS 14 上
-#   即使 LSUIElement=false 也会渲染菜单栏图标，两者可并存。
+# - LSUIElement=false 允许应用出现在 Dock，菜单栏图标由 AppKit 的 NSStatusItem 提供。
 # - NSHumanReadableCopyright：占位。
-# - NSUserNotificationsUsageDescription：T5.3 通知场景的一次性授权文案。
+# - NSUserNotificationsUsageDescription 说明应用请求通知权限的用途。
 cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

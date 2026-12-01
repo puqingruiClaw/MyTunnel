@@ -1,6 +1,6 @@
 # MyTunnel 用户指南（Swift Beta）
 
-本页记录旧版操作。使用当前 Rust 应用请参阅 [MyTunnel 使用指南](guides/rust-app.md)。
+本页记录旧版操作。使用当前 Rust 应用请参阅 [MyTunnel 使用指南](../../guides/rust-app.md)。
 
 MyTunnel 是一款 macOS 原生 SSH 端口转发工具，可管理 Local、Remote 和 Dynamic（SOCKS5）隧道。本指南面向直接安装 `.dmg` 的用户，不需要 Xcode、Swift 或 Docker。
 

@@ -7,10 +7,10 @@
 # - **零外部依赖**：只用系统自带 hdiutil 和 ditto，不需要
 #   `brew install create-dmg`；这样你在任意 macOS 上 clone 项目都能出
 #   DMG，朋友那边也不需要装工具就能打开。
-# - **ad-hoc / 不公证**：签名和公证的所有工作按需求全部略过。用户双击
-#   DMG 里的 app 时会看到 Gatekeeper 提示 "Apple could not verify..."，
-#   需要**右键 → 打开**放行一次。属于本次刻意接受的成本，未来 Sprint 7
-#   走 Developer ID + notarize 后消失。
+# - 应用由 make-app.sh 签名，默认使用 ad-hoc 签名。
+#   镜像会保留应用已有的签名。脚本使用 hdiutil 校验镜像完整性。
+#   打包流程未提交 Apple 公证。
+#   应用的签名身份由 make-app.sh 的 CODESIGN_ID 环境变量指定。
 # - **纯拖拽体验**：DMG 内布局 = 左边 MyTunnel.app，右边 Applications
 #   软链（拖拽即安装的经典交互）。
 #

@@ -6,7 +6,7 @@
 
 | # | 标题 | 状态 | 日期 |
 | --- | --- | --- | --- |
-| [001](./001-ssh-wrapper.md) | 选择 SSH 引擎 A 的 Swift 集成方式 | Accepted | 2026-07-29 |
+| [001](001-ssh-wrapper.md) | 选择 SSH 引擎 A 的 Swift 集成方式 | Accepted（Swift Beta 历史决策） | 2026-07-29 |
 | 002 | ProxyJump 引擎兜底策略 | Planned (S4) | — |
 
 ## 状态语义

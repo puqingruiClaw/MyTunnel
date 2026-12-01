@@ -2,11 +2,11 @@
 
 ## 当前阶段
 
-Rust 0.1.1 已完成本地打包和 SSH 数据传输验收。隧道详情提供可复制的终端命令、OpenSSH 已确认的转发端点及连接日志。[使用指南](docs/guides/rust-app.md)
+MyTunnel 0.1.1 的应用、测试和打包均使用 Cargo。旧 Swift 工程已退役，Rust 应用继续支持导入旧版数据库。[使用指南](docs/guides/rust-app.md)
 
 ## 待办
 
-现有 GitHub 工作流仍验证 Swift 版，切换 Rust 自动检查需单独确认。Developer ID 签名及 Apple 公证待后续发布阶段处理。
+GitHub Actions 的 Rust 检查暂缓迁移。现有工作流仍调用 SwiftPM，旧工程移除后会因缺少 `Package.swift` 而构建失败。本地使用 `make test`、`make lint` 和 `python3 scripts/test-rust-ssh.py` 验证 Rust。Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 已知限制
 
@@ -14,6 +14,8 @@ Rust 0.1.1 已完成本地打包和 SSH 数据传输验收。隧道详情提供�
 
 ## 最近完成
 
+- 2026-12-01 22:54 移除 42 个 Swift 源文件、18 个 Swift 测试、SwiftPM 清单和 SwiftFormat 配置，保留 Docker SSH 测试夹具。退役前的完整工程可从 Git 提交 `dbbb813` 查阅。
+- 2026-12-01 22:53 已归档 Swift Beta 的设计、计划、变更记录、使用指南与架构决策，并更新 Rust 打包及本地 Docker SSH 测试说明。[历史设计](docs/archive/swift-beta/DESIGN.md) · [Rust 重构验收方案](docs/archive/2026-12-01-rust-rewrite.md)
 - 2026-12-01 22:29 为 MyTunnel 设计石墨黑与雾银色隧道图标，打包脚本从项目 PNG 母版生成应用图标。
 - 2026-12-01 22:23 完成 0.1.1 的 SSH 命令面板、转发端点确认和分阶段会话记录，生成 Apple Silicon 应用与 DMG。
 - 2026-12-01 21:30 完成 Rust 版隧道管理器、旧版配置只读导入、应用打包和 DMG 校验。Swift 源码保留作兼容性参考。
@@ -21,6 +23,8 @@ Rust 0.1.1 已完成本地打包和 SSH 数据传输验收。隧道详情提供�
 
 ## 最近验证
 
+- 2026-12-01 22:55 在移除旧工程后的仓库根目录通过 Cargo 构建、rustfmt、严格 Clippy、24 项常规测试和 3 项真实 SSH 回环测试。核对 9 个 Docker SSH 夹具路径均存在，CI 文件与退役前一致。
+- 2026-12-01 22:52 在独立的 Rust 工程中从零构建并打包 0.1.1，应用签名校验通过。24 项常规测试和 3 项真实 SSH 回环测试通过，覆盖 SwiftData 旧库导入、凭据认证、转发与重连。rustfmt 和严格 Clippy 通过。
 - 2026-12-01 22:29 从已签名的应用解包并核对 10 个图标规格，检查了 16、32、64、128 像素预览和 Finder 图标在深浅背景上的显示。带新图标的 DMG 通过校验。
 - 2026-12-01 22:23 启动打包后的 0.1.1，确认主窗口出现并可正常退出。只读挂载 DMG，确认应用内容与已验收的应用一致，签名与镜像校验通过。
 - 2026-12-01 22:22 24 项常规测试和 3 项回环 SSH 集成测试通过，rustfmt 与严格 Clippy 通过。停止应用连接后，复制的命令可通过实际本地、远程和 SOCKS 端口及配置文件继承的规则传输数据。使用隔离测试服务。

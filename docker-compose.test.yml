@@ -1,7 +1,6 @@
 # MyTunnel 测试基础设施 · docker-compose
 #
-# 目标：为 Sprint S1 的 SSH Spike (T1.2 / T1.3) 与后续测试提供
-#       可复现、隔离、可一键起/停的 sshd 靶机。
+# 为本地 SSH 登录和转发测试提供独立的 sshd 服务与 HTTP 目标。
 #
 # 用法：
 #   docker compose -f docker-compose.test.yml up -d          # 起服务
