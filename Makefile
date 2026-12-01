@@ -1,6 +1,6 @@
 # MyTunnel — top-level developer entry points.
 #
-# Everything here is a thin wrapper over swift / docker / scripts,
+# Everything here is a thin wrapper over Cargo / Docker / scripts,
 # so the underlying tools remain first-class citizens.
 
 .PHONY: help build test lint format app app-open dmg dmg-open sshd-up sshd-down sshd-logs sshd-smoke sshd-status clean
@@ -8,26 +8,26 @@
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-build:  ## swift build
-	swift build
+build:  ## Build the Rust desktop app
+	cargo build --locked
 
-test:  ## swift test
-	swift test --parallel
+test:  ## Run Rust unit tests
+	cargo test --locked
 
-lint:  ## SwiftLint (strict) + SwiftFormat lint
-	swiftlint lint --strict
-	swiftformat --lint .
+lint:  ## Check Rust formatting and Clippy
+	cargo fmt --check
+	cargo clippy --locked --all-targets -- -D warnings
 
-format:  ## SwiftFormat in-place
-	swiftformat .
+format:  ## Format the Rust application
+	cargo fmt
 
-app:  ## Build dist/MyTunnel.app (release + ad-hoc sign)
+app:  ## Build dist/rust/MyTunnel.app (release + ad-hoc sign)
 	./scripts/make-app.sh
 
-app-open:  ## Build dist/MyTunnel.app and launch it
+app-open:  ## Build dist/rust/MyTunnel.app and launch it
 	./scripts/make-app.sh --open
 
-dmg:  ## Build dist/MyTunnel-<version>.dmg for distribution
+dmg:  ## Build dist/rust/MyTunnel-<version>.dmg for distribution
 	./scripts/make-dmg.sh
 
 dmg-open:  ## Build DMG and open it in Finder
@@ -48,5 +48,5 @@ sshd-status:  ## Show compose status
 sshd-smoke:  ## Smoke: ssh into container and expect hello
 	./scripts/test-sshd.sh smoke
 
-clean:  ## Remove build artifacts
-	rm -rf .build DerivedData dist
+clean:  ## Remove Rust build artifacts
+	cargo clean
