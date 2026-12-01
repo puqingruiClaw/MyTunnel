@@ -138,6 +138,7 @@ Host *
     (directory / "changed-host").write_text(base.replace(str(known), str(bad)))
     (directory / "configured").write_text(
         f"Host direct\n    LocalForward 127.0.0.1:{config_port} 127.0.0.1:{echo_port}\n" + base)
+    (directory / "replay's ssh config").write_text(f'Include "{directory / "configured"}"\nHost direct\n')
     (directory / "credential-config").write_text(base.replace(str(identity), str(encrypted))
                                                 + "    IdentityAgent none\n    AddKeysToAgent no\n    UseKeychain no\n")
     (directory / "agent-config").write_text(base.replace(f'IdentityFile "{identity}"', "IdentityFile none")

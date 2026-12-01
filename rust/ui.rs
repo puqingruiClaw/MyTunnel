@@ -20,6 +20,9 @@ use editor::Editor;
 #[path = "ui_activity.rs"]
 mod activity_window;
 use activity_window::LogWindow;
+#[path = "ui_command.rs"]
+mod command_window;
+use command_window::CommandWindow;
 
 type Object<T> = Retained<T>;
 
@@ -221,6 +224,8 @@ struct Chrome {
     rules_title: Object<NSTextField>,
     rules: Object<NSTextView>,
     rules_scroll: Object<NSScrollView>,
+    command: Object<NSButton>,
+    log: Object<NSButton>,
     primary: Object<NSButton>,
     edit: Object<NSButton>,
     remove: Object<NSButton>,
@@ -300,7 +305,21 @@ impl Chrome {
             sel!(removeProfile:),
             rect(484., 283., 89., 34.),
         );
-        let rules_title = label(&root, "转发规则", rect(283., 224., 490., 26.), 15., true);
+        let rules_title = label(&root, "", rect(283., 222., 259., 26.), 15., true);
+        let command = action(
+            &root,
+            d,
+            "SSH 命令…",
+            sel!(showCommand:),
+            rect(574., 218., 113., 31.),
+        );
+        let log = action(
+            &root,
+            d,
+            "会话记录…",
+            sel!(showProfileLog:),
+            rect(690., 218., 111., 31.),
+        );
         let rules_scroll =
             NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(282., 70., 515., 143.));
         rules_scroll.setDrawsBackground(false);
@@ -340,6 +359,8 @@ impl Chrome {
             rules_title,
             rules,
             rules_scroll,
+            command,
+            log,
             primary,
             edit,
             remove,
@@ -434,15 +455,18 @@ impl Chrome {
         self.remove.setHidden(selected.is_none());
         self.rules_title.setHidden(selected.is_none());
         self.rules_scroll.setHidden(selected.is_none());
+        self.command.setHidden(selected.is_none());
+        self.log.setHidden(selected.is_none());
         self.notice.setStringValue(&string(&state.notice));
         match selected {
             Some((p, status)) => {
                 self.title.setStringValue(&string(&p.name));
-                let mut endpoint = p.host.clone();
-                if !p.user.is_empty() {
-                    endpoint = format!("{}@{endpoint}", p.user);
+                let connection = state.manager.active_profile(&p.id).unwrap_or(p);
+                let mut endpoint = connection.host.clone();
+                if !connection.user.is_empty() {
+                    endpoint = format!("{}@{endpoint}", connection.user);
                 }
-                if let Some(port) = p.port {
+                if let Some(port) = connection.port {
                     endpoint.push_str(&format!(" · 端口 {port}"));
                 }
                 if !p.tags.is_empty() {
@@ -463,20 +487,26 @@ impl Chrome {
                 } else {
                     "连接"
                 }));
-                let mut lines: Vec<_> = p
-                    .forwards
-                    .iter()
-                    .enumerate()
-                    .map(|(index, rule)| {
-                        forward_label(rule, state.manager.allocated_port(&p.id, index))
-                    })
-                    .collect();
-                if let Some(file) = &p.config_file {
-                    lines.push(format!("SSH 配置文件  {file}"));
-                }
-                if lines.is_empty() {
-                    lines.push("使用 SSH 主机配置中的转发规则".into());
-                }
+                let confirmed = status == "Connected";
+                self.rules_title.setStringValue(&string(if confirmed {
+                    "已确认的转发"
+                } else if running(status) {
+                    "等待确认的转发"
+                } else {
+                    "已配置的转发"
+                }));
+                let lines = if confirmed {
+                    state.manager.confirmed_forwards(&p.id).to_vec()
+                } else {
+                    let mut lines: Vec<_> = connection.forwards.iter().map(forward_label).collect();
+                    if let Some(file) = &connection.config_file {
+                        lines.push(format!("SSH 配置文件  {file}"));
+                    }
+                    if lines.is_empty() {
+                        lines.push("使用 SSH 主机配置中的转发规则".into());
+                    }
+                    lines
+                };
                 self.rules.setString(&string(&lines.join("\n\n")));
             }
             None => {
@@ -498,21 +528,23 @@ fn profile_matches(p: &Profile, filter: &str) -> bool {
             .any(|value| value.to_lowercase().contains(filter))
 }
 
-fn forward_label(f: &Forward, allocated_port: Option<u16>) -> String {
+fn forward_label(f: &Forward) -> String {
     let name = match f.kind {
         ForwardKind::Local => "本地",
         ForwardKind::Remote => "远程",
         ForwardKind::Dynamic => "SOCKS",
     };
+    let port = if f.port == 0 {
+        "自动".into()
+    } else {
+        f.port.to_string()
+    };
     if f.kind == ForwardKind::Dynamic {
-        format!("{name}    {}:{}", f.bind, f.port)
+        format!("{name}    {}:{port}", f.bind)
     } else {
         format!(
-            "{name}    {}:{}   →   {}:{}",
-            f.bind,
-            allocated_port.unwrap_or(f.port),
-            f.target,
-            f.target_port
+            "{name}    {}:{port}   →   {}:{}",
+            f.bind, f.target, f.target_port
         )
     }
 }
@@ -553,6 +585,7 @@ struct Ivars {
     chrome: OnceCell<Chrome>,
     editor: RefCell<Option<Editor>>,
     log: OnceCell<LogWindow>,
+    command: OnceCell<CommandWindow>,
 }
 
 define_class!(
@@ -594,9 +627,28 @@ define_class!(
         fn filter_profiles(&self, _: &NSSearchField) { self.refresh(true); }
         #[unsafe(method(showLog:))]
         fn show_log(&self, _: &AnyObject) {
-            let log = self.ivars().log.get_or_init(|| LogWindow::new(self));
-            log.render(&self.ivars().workspace.borrow().activity);
-            log.window.makeKeyAndOrderFront(None);
+            self.open_log(None);
+        }
+        #[unsafe(method(showProfileLog:))]
+        fn show_profile_log(&self, _: &AnyObject) {
+            let state = self.ivars().workspace.borrow();
+            if let Some(p) = state.selected.and_then(|i| state.profiles.get(i)) {
+                let name = state.manager.active_profile(&p.id).unwrap_or(p).name.clone();
+                self.open_log(Some(&name));
+            }
+        }
+        #[unsafe(method(showCommand:))]
+        fn show_command(&self, _: &AnyObject) {
+            let panel = self.ivars().command.get_or_init(|| CommandWindow::new(self));
+            panel.render(&self.ivars().workspace.borrow());
+            panel.reset_copy_title();
+            panel.window.makeKeyAndOrderFront(None);
+        }
+        #[unsafe(method(copyCommand:))]
+        fn copy_command(&self, _: &AnyObject) {
+            if let Some(panel) = self.ivars().command.get() {
+                panel.copy_to(&NSPasteboard::generalPasteboard());
+            }
         }
         #[unsafe(method(filterLog:))]
         fn filter_log(&self, _: &NSSearchField) {
@@ -705,6 +757,13 @@ fn confirm(mtm: MainThreadMarker, title: &str, text: &str, button: &str) -> bool
 }
 
 impl Delegate {
+    fn open_log(&self, query: Option<&str>) {
+        let log = self.ivars().log.get_or_init(|| LogWindow::new(self));
+        log.set_query(query.unwrap_or(""));
+        log.render(&self.ivars().workspace.borrow().activity);
+        log.window.makeKeyAndOrderFront(None);
+    }
+
     fn show(&self) {
         if let Some(chrome) = self.ivars().chrome.get() {
             chrome.window.makeKeyAndOrderFront(None);
@@ -725,12 +784,20 @@ impl Delegate {
             ..
         } = &mut *state;
         let statuses: Vec<_> = profiles.iter().map(|p| manager.status(&p.id)).collect();
-        for (profile, status) in profiles.iter().zip(&statuses) {
-            activity.observe(&profile.id, &profile.name, status);
+        let diagnostics = manager.take_diagnostics();
+        for event in &diagnostics {
+            activity.record_diagnostic(event);
         }
-        if force || state.statuses != statuses {
+        for (profile, status) in profiles.iter().zip(&statuses) {
+            let name = &manager.active_profile(&profile.id).unwrap_or(profile).name;
+            activity.observe(&profile.id, name, status);
+        }
+        if force || !diagnostics.is_empty() || state.statuses != statuses {
             chrome.draw(self, &state, &statuses);
             state.statuses = statuses;
+            if let Some(panel) = self.ivars().command.get().filter(|p| p.window.isVisible()) {
+                panel.render(&state);
+            }
             if let Some(log) = self.ivars().log.get().filter(|log| log.window.isVisible()) {
                 log.render(&state.activity);
             }
@@ -963,6 +1030,7 @@ pub fn run() -> Result<(), String> {
         chrome: OnceCell::new(),
         editor: RefCell::new(None),
         log: OnceCell::new(),
+        command: OnceCell::new(),
     };
     let this = Delegate::alloc(mtm).set_ivars(ivars);
     let delegate: Object<Delegate> = unsafe { msg_send![super(this), init] };

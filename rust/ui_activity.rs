@@ -37,6 +37,10 @@ impl LogWindow {
         }
     }
 
+    pub(super) fn set_query(&self, query: &str) {
+        self.query.setStringValue(&string(query));
+    }
+
     pub(super) fn render(&self, activity: &Activity) {
         let query = self.query.stringValue().to_string();
         let text = activity.text(query.trim());

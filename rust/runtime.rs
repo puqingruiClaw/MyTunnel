@@ -1,6 +1,6 @@
 use crate::credentials::Broker;
 use crate::model::{Forward, ForwardKind, Profile};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -10,11 +10,18 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+mod command;
+mod diagnostics;
+pub use diagnostics::Diagnostic;
+pub(crate) use diagnostics::failure_reason;
+use diagnostics::{ForwardReport, record};
+
 const SSH: &str = "/usr/bin/ssh";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub struct Manager {
     entries: HashMap<String, Entry>,
+    diagnostics: VecDeque<Diagnostic>,
 }
 
 struct Entry {
@@ -33,6 +40,7 @@ impl Manager {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            diagnostics: VecDeque::new(),
         }
     }
 
@@ -44,8 +52,20 @@ impl Manager {
         {
             return Ok(());
         }
-        profile.validate()?;
-        let attempt = Attempt::new(profile)?;
+        profile.validate().inspect_err(|_| {
+            record(
+                &mut self.diagnostics,
+                profile,
+                "启动失败，连接设置无效".into(),
+            );
+        })?;
+        let attempt = Attempt::new(profile).inspect_err(|_| {
+            record(
+                &mut self.diagnostics,
+                profile,
+                "启动失败，无法初始化 SSH 会话".into(),
+            );
+        })?;
         self.entries.insert(
             profile.id.clone(),
             Entry {
@@ -75,6 +95,18 @@ impl Manager {
         }
     }
 
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        self.diagnostics.drain(..).collect()
+    }
+
+    pub fn confirmed_forwards(&self, id: &str) -> &[String] {
+        match self.entries.get(id).map(|entry| &entry.state) {
+            Some(State::Running(attempt)) if attempt.connected => &attempt.confirmed_forwards,
+            _ => &[],
+        }
+    }
+
+    #[cfg(test)]
     pub fn allocated_port(&self, id: &str, rule_index: usize) -> Option<u16> {
         let State::Running(attempt) = &self.entries.get(id)?.state else {
             return None;
@@ -89,27 +121,76 @@ impl Manager {
         let now = Instant::now();
         for entry in self.entries.values_mut() {
             match &mut entry.state {
-                State::Running(attempt) => match attempt.poll(&entry.profile) {
-                    Ok(()) if attempt.connected => entry.retries = 0,
-                    Ok(()) => {}
-                    Err(failure) => {
-                        let budget = entry.profile.max_retries;
-                        if failure.retryable
-                            && entry.profile.auto_reconnect
-                            && (budget == 0 || entry.retries < budget)
-                        {
-                            let delay = Duration::from_secs(1 << entry.retries.min(5));
-                            entry.retries = entry.retries.saturating_add(1);
-                            entry.state = State::Waiting(now + delay);
-                        } else {
-                            entry.state = State::Failed(failure.message.into());
+                State::Running(attempt) => {
+                    let was_connected = attempt.connected;
+                    let was_forwarding = attempt.forward.is_some();
+                    match attempt.poll(&entry.profile) {
+                        Ok(()) if attempt.connected && !was_connected => {
+                            entry.retries = 0;
+                            for rule in &attempt.confirmed_forwards {
+                                record(
+                                    &mut self.diagnostics,
+                                    &entry.profile,
+                                    format!("OpenSSH 已确认转发  {rule}"),
+                                );
+                            }
+                        }
+                        Ok(()) if !was_forwarding && attempt.forward.is_some() => {
+                            record(
+                                &mut self.diagnostics,
+                                &entry.profile,
+                                "SSH 认证成功，已向 OpenSSH 提交转发请求".into(),
+                            );
+                        }
+                        Ok(()) => {}
+                        Err(failure) => {
+                            let stage = if was_connected {
+                                "会话中断"
+                            } else if was_forwarding || attempt.socket.path.exists() {
+                                "申请转发失败"
+                            } else {
+                                "建立 SSH 连接或认证失败"
+                            };
+                            let reason = failure_reason(failure.message);
+                            let budget = entry.profile.max_retries;
+                            if failure.retryable
+                                && entry.profile.auto_reconnect
+                                && (budget == 0 || entry.retries < budget)
+                            {
+                                let delay = Duration::from_secs(1 << entry.retries.min(5));
+                                entry.retries = entry.retries.saturating_add(1);
+                                record(
+                                    &mut self.diagnostics,
+                                    &entry.profile,
+                                    format!(
+                                        "{stage}（{reason}），{} 秒后进行第 {} 次重连",
+                                        delay.as_secs(),
+                                        entry.retries
+                                    ),
+                                );
+                                entry.state = State::Waiting(now + delay);
+                            } else {
+                                record(
+                                    &mut self.diagnostics,
+                                    &entry.profile,
+                                    format!("{stage}（{reason}）"),
+                                );
+                                entry.state = State::Failed(failure.message.into());
+                            }
                         }
                     }
-                },
+                }
                 State::Waiting(until) if now >= *until => {
                     entry.state = match Attempt::new(&entry.profile) {
                         Ok(attempt) => State::Running(Box::new(attempt)),
-                        Err(message) => State::Failed(message),
+                        Err(message) => {
+                            record(
+                                &mut self.diagnostics,
+                                &entry.profile,
+                                "重连失败，无法初始化 SSH 会话".into(),
+                            );
+                            State::Failed(message)
+                        }
                     }
                 }
                 _ => {}
@@ -126,6 +207,7 @@ struct Attempt {
     _broker: Option<Broker>,
     started: Instant,
     connected: bool,
+    confirmed_forwards: Vec<String>,
     allocated_ports: Vec<Option<u16>>,
     remote_stdout: Option<UnixStream>,
     remote_port_numbers: Vec<u8>,
@@ -136,58 +218,14 @@ impl Attempt {
         let socket = ControlSocket::create()
             .map_err(|e| format!("Cannot create private SSH control directory: {e}"))?;
         let mut command = common_command(profile, &socket.path);
-        command.args([
-            "-M",
-            "-N",
-            "-T",
-            "-o",
-            "ClearAllForwardings=yes",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ForkAfterAuthentication=no",
-            "-o",
-            "ControlPersist=no",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=3",
-            "-o",
-            "ConnectTimeout=15",
-            "-o",
-            if profile.strict_host_key {
-                "StrictHostKeyChecking=yes"
-            } else {
-                "StrictHostKeyChecking=accept-new"
-            },
-            "-o",
-            "LogLevel=ERROR",
-        ]);
+        command.args(["-M", "-o", "ClearAllForwardings=yes"]);
+        command::session_options(&mut command, profile);
         let broker = if let Some(account) = &profile.credential {
             let broker = Broker::new(account)?;
             broker.configure(&mut command);
-            let key = !profile.identity.is_empty() || account.starts_with("passphrase:");
-            command.env(
-                "MYTUNNEL_ASKPASS_KIND",
-                if key { "key" } else { "password" },
-            );
-            command.args([
-                "-o",
-                "BatchMode=no",
-                "-o",
-                "NumberOfPasswordPrompts=1",
-                "-o",
-                "KbdInteractiveAuthentication=no",
-                "-o",
-                if key {
-                    "PreferredAuthentications=publickey"
-                } else {
-                    "PreferredAuthentications=password"
-                },
-            ]);
+            command.env("MYTUNNEL_ASKPASS_KIND", command::credential_kind(profile));
             Some(broker)
         } else {
-            command.args(["-o", "BatchMode=yes"]);
             None
         };
         command.arg("--").arg(destination(&profile.host));
@@ -203,6 +241,7 @@ impl Attempt {
             _broker: broker,
             started: Instant::now(),
             connected: false,
+            confirmed_forwards: Vec::new(),
             allocated_ports: vec![None; profile.forwards.len()],
             remote_stdout: None,
             remote_port_numbers: Vec::new(),
@@ -257,7 +296,8 @@ impl Attempt {
                             "OpenSSH could not establish all requested forwards",
                         )));
                 }
-                if !forward.output.requested_forward {
+                let report = forward.output.forwards.take().unwrap_or_default();
+                if !report.requested() {
                     return Err(Failure::permanent(
                         "No port forwarding rules were configured for this host",
                     ));
@@ -275,6 +315,7 @@ impl Attempt {
                     }
                 }
                 self.remote_stdout = None;
+                self.confirmed_forwards = report.confirmed();
                 self.connected = true;
                 self.forward = None;
             }
@@ -308,10 +349,10 @@ impl Attempt {
                 self.allocated_ports[index] = add_forward(&mut command, rule)?;
             }
             command.arg("--").arg(destination(&profile.host));
-            self.forward = Some(
-                Process::spawn(&mut command)
-                    .map_err(|_| Failure::permanent("Cannot launch OpenSSH forwarding request"))?,
-            );
+            let mut process = Process::spawn(&mut command)
+                .map_err(|_| Failure::permanent("Cannot launch OpenSSH forwarding request"))?;
+            process.output.forwards = Some(ForwardReport::default());
+            self.forward = Some(process);
         }
         Ok(())
     }
@@ -324,13 +365,27 @@ fn destination(host: &str) -> &str {
 }
 
 fn common_command(profile: &Profile, socket: &Path) -> Command {
+    command_with_paths(
+        profile,
+        socket,
+        profile.config_file.as_deref(),
+        &profile.identity,
+    )
+}
+
+fn command_with_paths(
+    profile: &Profile,
+    socket: &Path,
+    config_file: Option<&str>,
+    identity: &str,
+) -> Command {
     let mut command = Command::new(SSH);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .env("LC_ALL", "C");
     command.arg("-S").arg(socket);
-    if let Some(config) = &profile.config_file {
+    if let Some(config) = config_file {
         command.arg("-F").arg(config);
     }
     if !profile.user.is_empty() {
@@ -339,10 +394,10 @@ fn common_command(profile: &Profile, socket: &Path) -> Command {
     if let Some(port) = profile.port {
         command.arg("-p").arg(port.to_string());
     }
-    if !profile.identity.is_empty() {
+    if !identity.is_empty() {
         command
             .arg("-i")
-            .arg(&profile.identity)
+            .arg(identity)
             .args(["-o", "IdentitiesOnly=yes"]);
     }
     if !profile.jump.is_empty() {
@@ -352,7 +407,6 @@ fn common_command(profile: &Profile, socket: &Path) -> Command {
 }
 
 fn add_forward(command: &mut Command, rule: &Forward) -> Result<Option<u16>, Failure> {
-    let host = ssh_address(&rule.bind);
     let listen_port = if matches!(rule.kind, ForwardKind::Local) && rule.port == 0 {
         // OpenSSH accepts an ephemeral remote port, but rejects -L port zero.
         // Ask the OS for a candidate and let the mux acknowledgement confirm its bind.
@@ -370,24 +424,7 @@ fn add_forward(command: &mut Command, rule: &Forward) -> Result<Option<u16>, Fai
     } else {
         rule.port
     };
-    let bind = format!("{host}:{listen_port}");
-    match rule.kind {
-        ForwardKind::Dynamic => {
-            command.arg("-D").arg(bind);
-        }
-        ForwardKind::Local | ForwardKind::Remote => {
-            command.arg(if matches!(rule.kind, ForwardKind::Local) {
-                "-L"
-            } else {
-                "-R"
-            });
-            command.arg(format!(
-                "{bind}:{}:{}",
-                ssh_address(&rule.target),
-                rule.target_port
-            ));
-        }
-    }
+    command::forward_option(command, rule, listen_port);
     Ok((rule.port == 0 && listen_port != 0).then_some(listen_port))
 }
 
@@ -541,7 +578,7 @@ impl Failure {
 #[derive(Default)]
 struct Output {
     tail: String,
-    requested_forward: bool,
+    forwards: Option<ForwardReport>,
     failure: Option<Failure>,
 }
 
@@ -549,7 +586,9 @@ impl Output {
     fn push(&mut self, data: &[u8]) {
         let mut text = std::mem::take(&mut self.tail);
         text.push_str(&String::from_utf8_lossy(data).to_ascii_lowercase());
-        self.requested_forward |= text.contains("debug1: requesting forwarding of ");
+        if let Some(report) = &mut self.forwards {
+            report.push(data);
+        }
         let rules = [
             (
                 "host key verification failed",
@@ -699,7 +738,7 @@ mod tests {
         output.push(b"connection timed out\nHost key verif");
         output.push(b"ication failed.\n");
         assert!(!output.failure.unwrap().retryable);
-        assert!(!output.requested_forward);
+        assert!(output.forwards.is_none());
     }
 
     #[test]
@@ -712,6 +751,12 @@ mod tests {
         let mut manager = Manager::new();
         assert!(manager.start(&p).is_err());
         assert_eq!(manager.status(&p.id), "Idle");
+        let diagnostics = manager.take_diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].profile_id, p.id);
+        assert_eq!(diagnostics[0].message, "启动失败，连接设置无效");
+        assert!(manager.take_diagnostics().is_empty());
+        assert!(manager.confirmed_forwards(&p.id).is_empty());
     }
 
     #[test]
