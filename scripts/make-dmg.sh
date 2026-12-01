@@ -1,40 +1,40 @@
 #!/usr/bin/env bash
 # scripts/make-dmg.sh
 #
-# 把 dist/rust/MyTunnel.app 打包成 dist/rust/MyTunnel-<version>.dmg，供直接分发。
+# Package dist/rust/MyTunnel.app as dist/rust/MyTunnel-<version>.dmg for distribution.
 #
-# 设计约束：
-# - **零外部依赖**：只用系统自带 hdiutil 和 ditto，不需要
-#   `brew install create-dmg`；这样你在任意 macOS 上 clone 项目都能出
-#   DMG，朋友那边也不需要装工具就能打开。
-# - 应用由 make-app.sh 签名，默认使用 ad-hoc 签名。
-#   镜像会保留应用已有的签名。脚本使用 hdiutil 校验镜像完整性。
-#   打包流程未提交 Apple 公证。
-#   应用的签名身份由 make-app.sh 的 CODESIGN_ID 环境变量指定。
-# - **纯拖拽体验**：DMG 内布局 = 左边 MyTunnel.app，右边 Applications
-#   软链（拖拽即安装的经典交互）。
+# Packaging notes:
+# - The script uses hdiutil and ditto, which ship with macOS.
+#   A fresh clone can build a DMG without installing create-dmg,
+#   and recipients can open the image with the system tools.
+# - make-app.sh signs the app, using an ad-hoc signature by default.
+#   The disk image preserves that signature. hdiutil verifies the image.
+#   The packaging process does not submit the app for Apple notarization.
+#   Set CODESIGN_ID for make-app.sh to choose a signing identity.
+# - The image contains MyTunnel.app and an Applications symlink.
+#   Drag the app to Applications to install it.
 #
-# 用法：
-#   scripts/make-dmg.sh              # 完整流程：先跑 make-app.sh，再打 DMG
-#   scripts/make-dmg.sh --no-build   # 假设 dist/rust/MyTunnel.app 已存在，只打 DMG
-#   scripts/make-dmg.sh --open       # 打完 DMG 自动 open
+# Usage:
+#   scripts/make-dmg.sh              # Run make-app.sh, then build the image
+#   scripts/make-dmg.sh --no-build   # Package the existing dist/rust/MyTunnel.app
+#   scripts/make-dmg.sh --open       # Open the finished image
 #
-# 环境变量：
-#   APP_VERSION   覆盖版本号（默认取 dist/rust/MyTunnel.app/Contents/Info.plist）
-#   DMG_NAME      覆盖 DMG 卷名（默认 "MyTunnel Installer"）
+# Environment:
+#   APP_VERSION   Version (default: read from dist/rust/MyTunnel.app/Contents/Info.plist)
+#   DMG_NAME      Volume name (default: "MyTunnel Installer")
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-# --- 常量 ---
+# --- Constants ---
 APP_NAME="MyTunnel"
 DIST_DIR="dist/rust"
 APP_PATH="${DIST_DIR}/${APP_NAME}.app"
 DMG_VOLNAME="${DMG_NAME:-MyTunnel Installer}"
 
-# --- 参数 ---
+# --- Arguments ---
 DO_BUILD=1
 DO_OPEN=0
 for arg in "$@"; do
@@ -42,22 +42,22 @@ for arg in "$@"; do
     --no-build) DO_BUILD=0 ;;
     --open)     DO_OPEN=1 ;;
     -h|--help)  sed -n '2,25p' "$0"; exit 0 ;;
-    *) echo "❌ 未知参数：$arg" >&2; exit 2 ;;
+    *) echo "❌ Unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 
-# --- 1. 确保 .app 存在 ---
+# --- 1. Ensure the app bundle exists ---
 if [[ "$DO_BUILD" == "1" ]]; then
-  echo "▶ 调用 make-app.sh 生成 $APP_PATH"
+  echo "▶ Building $APP_PATH with make-app.sh"
   ./scripts/make-app.sh
 fi
 
 if [[ ! -d "$APP_PATH" ]]; then
-  echo "❌ 找不到 $APP_PATH，请先跑 make-app.sh" >&2
+  echo "❌ Cannot find $APP_PATH. Run make-app.sh first." >&2
   exit 1
 fi
 
-# --- 2. 读取版本号 ---
+# --- 2. Read the version ---
 if [[ -z "${APP_VERSION:-}" ]]; then
   APP_VERSION="$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" \
     "${APP_PATH}/Contents/Info.plist" 2>/dev/null || echo "0.0.0-dev")"
@@ -71,7 +71,7 @@ echo "   volume name   : $DMG_VOLNAME"
 echo "   output        : $DMG_FINAL"
 echo
 
-# 在临时目录中组装并验证，成功后才替换产物。
+# Assemble and verify in a temporary directory before replacing the artifact.
 STAGE_DIR="$(mktemp -d -t mytunnel-dmg)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 mkdir "$STAGE_DIR/content"
@@ -84,16 +84,16 @@ mv "$STAGE_DIR/package.dmg" "$DMG_FINAL"
 
 DMG_SIZE="$(du -h "$DMG_FINAL" | awk '{print $1}')"
 echo
-echo "✅ DMG 打包完成：$DMG_FINAL ($DMG_SIZE)"
+echo "✅ Packaged $DMG_FINAL ($DMG_SIZE)"
 echo
-echo "分发说明（请把下面这段随 DMG 一起发给朋友）："
+echo "Installation instructions to include with the DMG:"
 echo "────────────────────────────────────────────────────"
-echo "1. 双击 MyTunnel-${APP_VERSION}.dmg 挂载"
-echo "2. 把 MyTunnel 图标拖到 Applications"
-echo "3. 首次启动被 Gatekeeper 拦时："
-echo "   Finder 打开 Applications → 右键 MyTunnel.app → 选\"打开\""
-echo "   → 弹窗里再点\"打开\"（此步一次即可，之后双击直接开）"
-echo "4. 系统要求：Apple Silicon Mac + macOS 14 Sonoma 或更新"
+echo "1. Double-click MyTunnel-${APP_VERSION}.dmg to mount it."
+echo "2. Drag MyTunnel to Applications."
+echo "3. If Gatekeeper blocks the first launch, open Applications in Finder,"
+echo "   right-click MyTunnel.app, choose Open, and confirm Open in the dialog."
+echo "   After the first approval, double-click the app to open it normally."
+echo "4. Requires an Apple Silicon Mac with macOS 14 Sonoma or later."
 echo "────────────────────────────────────────────────────"
 
 if [[ "$DO_OPEN" == "1" ]]; then

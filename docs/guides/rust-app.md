@@ -1,65 +1,65 @@
-# MyTunnel 使用指南
+# MyTunnel user guide
 
-MyTunnel 在 macOS 主窗口与菜单栏中管理 SSH 隧道。安装镜像中带有完整应用，运行时使用系统自带的 OpenSSH。开发构建使用 ad-hoc 签名，尚未经 Apple 公证。
+MyTunnel manages SSH tunnels from the macOS main window and menu bar. The disk image contains the complete application, which uses the system OpenSSH client. Development builds are ad-hoc signed and have not been notarized by Apple.
 
-![MyTunnel 主窗口中的隧道列表、连接操作和本地转发规则](rust-main-window.png)
+![Tunnel list, connection controls, and local forwarding rules in the MyTunnel main window](rust-main-window.png)
 
-## 切换界面语言
+## Switch the interface language
 
-在应用菜单或菜单栏图标中打开「语言 / Language」，选择「简体中文」或「English」。已打开的窗口和会话记录会立即切换。正在连接的隧道会继续运行，未保存的编辑内容也会保留。
+Open **Language** in the application menu or the menu bar icon's menu. Choose **Simplified Chinese** or **English**. Open windows and the session log switch immediately. Active tunnels keep running, and the editor preserves unsaved changes.
 
-首次启动使用 macOS 首选语言列表中排在最前的中文或英文，两者均未列出时使用英文。手动选择会在下次启动时恢复。系统文件选择器和权限弹窗中的系统按钮使用 macOS 管理的语言。
+On first launch, MyTunnel uses whichever of Chinese or English appears first in your macOS preferred languages. It defaults to English if neither appears. Your manual selection persists across launches. macOS controls the language of system buttons in file pickers and permission dialogs.
 
-## 建立第一条隧道
+## Create your first tunnel
 
-1. 点击「新建隧道」，在「SSH 地址」填平时用于 `ssh` 的别名、主机名或 `用户@主机`。例如，`developer@bastion.dev`。名称可选，留空时使用主机名。
-2. 在第一行选择「本地」，监听地址填 `15432`，目标地址填 `db.internal:5432`。如有更多端口，点击「添加规则」。
-3. 点击「保存」，再点击「连接」。看到「已连接」后，将数据库客户端连到 `127.0.0.1:15432`。
+1. Click **New Tunnel…**. In **SSH address**, enter the alias, hostname, or `user@host` you normally pass to `ssh`, such as `developer@bastion.dev`. The name defaults to the hostname if you leave it blank.
+2. In the first rule, select **Local**, enter `15432` for the listen address and `db.internal:5432` for the destination. Click **Add Rule** for additional ports.
+3. Click **Save**, then **Connect**. Once the status reads **Connected**, point your database client at `127.0.0.1:15432`.
 
-![编辑隧道的常规页，示例将本机 15432 端口转发到开发数据库](rust-tunnel-editor.png)
+![General tab in the tunnel editor, forwarding local port 15432 to a development database](rust-tunnel-editor.png)
 
-「高级」中可按需指定 SSH 端口、跳板、私钥和凭据，以及设置标签、自动重连和打开应用时连接。使用 SSH agent 或配置文件中的身份时，凭据栏留空即可。SSH 端口留空时沿用 OpenSSH 配置。
+Use **Advanced** to set the SSH port, jump hosts, private key, credentials, tags, automatic reconnection, and whether to connect on launch. Leave the credential fields blank to use your SSH agent or an identity from your configuration file. A blank SSH port uses the OpenSSH configuration.
 
-新配置默认勾选「只连接已登记密钥的主机」。首次连接可先向管理员核对 SSH 主机指纹，再用终端的 `ssh 主机别名` 登记。取消勾选会信任首次出现的主机密钥，此后遇到密钥变更仍会停止连接。
+New profiles select **Require a known host key** by default. Before the first connection, verify the host fingerprint with your administrator and register it by running `ssh host-alias` in Terminal. Clearing the checkbox trusts new keys on first use. A change to a previously seen key still stops the connection.
 
-## 转发规则
+## Forwarding rules
 
-| 类型 | 监听地址 | 目标地址 |
+| Type | Listen address | Destination |
 | --- | --- | --- |
-| 本地 | `15432` | `db.internal:5432` |
-| 远程 | `18080` | `127.0.0.1:8080` |
-| SOCKS | `1080` | 由 SOCKS 客户端指定 |
+| Local | `15432` | `db.internal:5432` |
+| Remote | `18080` | `127.0.0.1:8080` |
+| SOCKS | `1080` | Set by the SOCKS client |
 
-只填端口时，监听地址使用 `127.0.0.1`，目标地址使用 `localhost`。也可以输入完整地址，如 `[::1]:8080`。本地转发从 SSH 服务器侧访问目标，远程转发从 Mac 侧访问目标，并要求服务器允许远程转发。
+When you enter only a port, the listen address defaults to `127.0.0.1` and the destination host defaults to `localhost`. You can also enter a full address such as `[::1]:8080`. Local forwards reach the destination from the SSH server. Remote forwards reach it from your Mac and require the server to allow remote forwarding.
 
-## 使用现有 SSH 配置
+## Use an existing SSH configuration
 
-在「文件 → 导入 SSH 配置」中选择可信的配置文件。应用会预览其中具体命名的主机，并保留别名和源文件路径。实际连接时，OpenSSH 读取源文件中的 `Include`、`ProxyJump`、身份文件和转发规则。源文件需要保留在原路径。
+Choose **File → Import SSH Config…** and select a trusted configuration file. MyTunnel previews explicitly named hosts and retains the alias and source path. At connection time, OpenSSH reads the file's `Include`, `ProxyJump`, identity files, and forwarding rules. Keep the file at its original path.
 
-若别名已经定义了转发，编辑器显示「沿用 SSH 配置文件中的转发规则」，可以直接保存和连接。若只有 SSH 主机定义，选中后点击「编辑 → 添加规则」。预览不会运行配置中的命令；连接时 OpenSSH 可执行可信配置指定的本地命令。
+If an alias already defines forwarding rules, the editor indicates that it will use the SSH file's rules. Save and connect directly. If the file defines only a host, select it and choose **Edit → Add Rule**. The preview does not execute commands. During connection, OpenSSH can execute local commands specified by the trusted configuration.
 
-## 核对 SSH 命令和转发
+## Check the SSH command and forwarding rules
 
-选中隧道，点击「SSH 命令… → 复制命令」。核对旧脚本时，可以逐项比较 `-L`、`-R`、`-D`、跳板和保活参数。已连接时，命令使用本次启动的设置和在应用中申请到的实际监听端口。连接期间保存的编辑在下次启动隧道时生效。
+Select a tunnel and click **SSH Command… → Copy Command**. Compare the `-L`, `-R`, `-D`, jump-host, and keepalive arguments with your old script. For an active tunnel, the command reflects the settings used when it started and the listen ports actually allocated by the app. Edits saved during the connection take effect the next time the tunnel starts.
 
-从 SSH 配置导入的隧道沿用主机别名和配置文件。连接后，在详情的「已确认的转发」中核对监听地址、端口和目标，包括 `Include` 提供的规则。终端会读取执行命令时的配置文件。文件里指定的 `RemoteForward` 若使用端口 0，再次运行会重新申请端口。
+Imported tunnels use their original host alias and configuration file. After connecting, check **Confirmed Forwards** in the details for each listen address, port, and destination, including rules inherited through `Include`. Running the command in Terminal reads the file as it exists at that moment. A `RemoteForward` configured with port 0 requests a new port on each run.
 
-需要在终端复现时，先复制命令，再断开应用中的隧道，释放同一组监听端口。若使用钥匙串密码或私钥口令，在终端按提示输入即可。自动重连由 MyTunnel 管理。
+To reproduce a connection in Terminal, copy the command and disconnect the app's tunnel to release its listen ports. If the app uses a keychain password or private-key passphrase, enter it at the terminal prompt. MyTunnel manages automatic reconnection.
 
-## 菜单栏、重连与诊断
+## Menu bar, reconnection, and diagnostics
 
-关闭主窗口后，可以从菜单栏独立启停每条隧道，或重新打开主窗口。开启「打开应用时连接」会在下次启动时尝试连接。可按名称、主机或标签搜索隧道。
+After closing the main window, you can start or stop individual tunnels from the menu bar or reopen the window. **Connect on launch** attempts a connection the next time the app starts. Search tunnels by name, host, or tag.
 
-自动重连响应 SSH 连接中断。连续失败时延长重试间隔，最大重试次数为 0 表示持续重试。手动停止后会取消待执行的重连。认证失败或主机密钥异常需要处理原因后手动重试。
+Automatic reconnection responds to interrupted SSH connections. The delay increases after consecutive failures. Set the maximum retry count to 0 to keep trying indefinitely. Stopping a tunnel manually cancels pending retries. For authentication or host-key failures, fix the cause and retry manually.
 
-点击隧道详情里的「会话记录…」会自动按当前名称筛选。打开「窗口 → 会话记录」可以看全部隧道。每条记录带时间和隧道名称，可以看到认证通过、转发申请和确认、失败阶段，以及下一次重试的序号与等待时间。会话记录在内存中保留最近 2,000 条，退出时清空。通知需要在菜单中主动开启，并允许 macOS 通知权限。退出应用会停止各条隧道。
+Click **Session Log…** in a tunnel's details to filter by its current name. Choose **Window → Session Log…** to see all tunnels. Each entry includes a timestamp and tunnel name. Look here for authentication, forwarding requests and confirmations, the stage of a failure, and the next retry number and delay. The log retains the latest 2,000 entries in memory and clears on quit. To receive notifications, enable them in the menu and grant the macOS notification permission. Quitting the app stops all tunnels.
 
-![会话记录显示 SSH 认证通过，以及 OpenSSH 确认的本地监听端口和转发目标](rust-session-log.png)
+![Session log showing successful SSH authentication and the local listen port and destination confirmed by OpenSSH](rust-session-log.png)
 
-## 从旧版 MyTunnel 迁移
+## Migrate from the Swift version of MyTunnel
 
-先退出 Swift 版 MyTunnel，再从新版「文件 → 导入旧版 MyTunnel 配置」选择 `~/Library/Application Support/MyTunnel/store.sqlite`。确认预览后，已配置的隧道写入新版存储。重复导入会跳过相同记录。
+Quit the Swift version first. In the new app, choose **File → Import Legacy MyTunnel Profiles…** and select `~/Library/Application Support/MyTunnel/store.sqlite`. Confirm the preview to write the configured tunnels to the new store. Repeated imports skip identical records.
 
-新版存储位置是 `~/Library/Application Support/MyTunnel/Rust/profiles.json`。旧版数据库保持原样。密码和口令留在登录钥匙串；新版使用原有条目时，macOS 可能要求重新授权。
+The new store is `~/Library/Application Support/MyTunnel/Rust/profiles.json`. The original database stays intact. Passwords and passphrases remain in the login keychain. macOS may ask you to authorize the new app to use an existing entry.
 
-导入对象是已配置的隧道。仅有主机记录的条目可从原 SSH 配置重新导入。旧配置若为各跳板单独保存密码或私钥口令，请先在 OpenSSH 配置中为每跳设置可用的身份，再用主机别名连接。Core Tunnel 的 `.coretunnel` 专有备份尚未接入。
+The importer reads configured tunnels. For standalone host records, import the original SSH configuration again. If the old configuration stored separate passwords or private-key passphrases for individual jump hosts, configure a usable identity for each hop in OpenSSH and connect using the host alias. Importing Core Tunnel's proprietary `.coretunnel` backups is currently unsupported.

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # scripts/test-sshd.sh
 #
-# 一键管理 MyTunnel 测试用 sshd 靶机。
+# Manage MyTunnel's local sshd test service.
 #
-# 用法：
-#   scripts/test-sshd.sh up       # 起容器并等待 healthy
-#   scripts/test-sshd.sh down     # 停容器并清数据卷
-#   scripts/test-sshd.sh logs     # 跟随 sshd 日志
-#   scripts/test-sshd.sh smoke    # 冒烟：ssh 一发命令验证登录成功
-#   scripts/test-sshd.sh status   # 查看 compose 服务状态
+# Usage:
+#   scripts/test-sshd.sh up       # Start the containers and wait for a healthy sshd
+#   scripts/test-sshd.sh down     # Stop the containers and remove their volumes
+#   scripts/test-sshd.sh logs     # Follow the sshd log
+#   scripts/test-sshd.sh smoke    # Verify login by running a command over SSH
+#   scripts/test-sshd.sh status   # Show Compose service status
 
 set -euo pipefail
 
@@ -24,11 +24,11 @@ SSH_PORT="2222"
 
 need_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    echo "❌ docker 未安装。请先安装 Docker Desktop for Mac：https://www.docker.com/products/docker-desktop/"
+    echo "❌ Docker is not installed. Install Docker Desktop for Mac: https://www.docker.com/products/docker-desktop/"
     exit 127
   fi
   if ! docker info >/dev/null 2>&1; then
-    echo "❌ Docker 守护进程未运行，请启动 Docker Desktop 后重试。"
+    echo "❌ The Docker daemon is not running. Start Docker Desktop and try again."
     exit 1
   fi
 }

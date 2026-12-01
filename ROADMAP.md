@@ -1,43 +1,43 @@
-# MyTunnel 项目进度
+# MyTunnel project status
 
-## 当前阶段
+## Current stage
 
-MyTunnel 0.1.2 支持简体中文与英文即时切换。应用、测试和打包均使用 Cargo，Rust 应用支持导入旧版数据库。[使用指南](docs/guides/rust-app.md)
+MyTunnel 0.1.2 supports live switching between Simplified Chinese and English. The app, tests, and packaging use Cargo. The Rust app can import the legacy database. [User guide](docs/guides/rust-app.md)
 
-本地使用 `make test`、`make lint` 和 `python3 scripts/test-rust-ssh.py` 验证 Rust。
+Run `make test`, `make lint`, and `python3 scripts/test-rust-ssh.py` for local Rust verification.
 
-## 待办
+## Open work
 
-Developer ID 签名及 Apple 公证待后续发布阶段处理。
+Developer ID signing and Apple notarization are planned for a later release.
 
-## 已知限制
+## Known limitations
 
-当前交付为 Apple Silicon 本地构建。最低部署版本为 macOS 14，本次运行验收使用 macOS 27.2.1。尚未覆盖实际整机睡眠与唤醒、真实用户旧钥匙串授权、系统通知横幅。Core Tunnel 专有备份、云同步和 AppleScript 自动化尚未实现。
+The current local build targets Apple Silicon. It requires macOS 14 or later and was tested on macOS 27.2.1. Full-system sleep and wake, authorization to access an actual user's legacy keychain items, and system notification banners have yet to be tested. Core Tunnel proprietary backups, cloud sync, and AppleScript automation are unsupported.
 
-## 最近完成
+## Recently completed
 
-- 2026-12-01 23:41 完成中英文界面、通知与会话记录的本地化，从应用或菜单栏选择语言，重启后恢复。已打包 0.1.2 Apple Silicon DMG。
-- 2026-12-01 23:28 简化原生隧道编辑器，常规页合并用户名与主机，改为逐行填写转发地址。凭据、跳板和重连等选项移到高级页。[编辑器使用示例](docs/guides/rust-app.md#建立第一条隧道)
-- 2026-12-01 22:58 移除旧 Swift 构建、测试和 SwiftLint 的 GitHub Actions 工作流及专用配置。
-- 2026-12-01 22:54 移除 42 个 Swift 源文件、18 个 Swift 测试、SwiftPM 清单和 SwiftFormat 配置，保留 Docker SSH 测试夹具。退役前的完整工程可从 Git 提交 `dbbb813` 查阅。
-- 2026-12-01 22:53 已归档 Swift Beta 的设计、计划、变更记录、使用指南与架构决策，并更新 Rust 打包及本地 Docker SSH 测试说明。[历史设计](docs/archive/swift-beta/DESIGN.md) · [Rust 重构验收方案](docs/archive/2026-12-01-rust-rewrite.md)
-- 2026-12-01 22:29 为 MyTunnel 设计石墨黑与雾银色隧道图标，打包脚本从项目 PNG 母版生成应用图标。
-- 2026-12-01 22:23 完成 0.1.1 的 SSH 命令面板、转发端点确认和分阶段会话记录，生成 Apple Silicon 应用与 DMG。
-- 2026-12-01 21:30 完成 Rust 版隧道管理器、旧版配置只读导入、应用打包和 DMG 校验。Swift 源码保留作兼容性参考。
-- 2026-12-01 21:06 在已有仓库补齐[项目协作规范](AGENTS.md)和进度入口，同步 README 的模块说明和 Git 忽略规则。
+- 2026-12-01 23:41 Localized the UI, notifications, and session log in Chinese and English. Language selections from the app or menu bar persist across restarts. Packaged the 0.1.2 Apple Silicon DMG.
+- 2026-12-01 23:28 Simplified the native tunnel editor. The General tab combines username and host and takes one forwarding rule per row. Credentials, jump hosts, and reconnection settings moved to Advanced. [Editor example](docs/guides/rust-app.md#create-your-first-tunnel)
+- 2026-12-01 22:58 Removed the legacy Swift build, test, and SwiftLint GitHub Actions workflows and their configuration.
+- 2026-12-01 22:54 Retired 42 Swift source files, 18 Swift test files, the SwiftPM manifest, and SwiftFormat configuration. Kept the Docker SSH fixtures. Git commit `dbbb813` contains the complete project before retirement.
+- 2026-12-01 22:53 Archived the Swift Beta design, plan, changelog, user guide, and architecture decisions. Updated Rust packaging and local Docker SSH test instructions. [Historical design](docs/archive/swift-beta/DESIGN.md) · [Rust rewrite acceptance plan](docs/archive/2026-12-01-rust-rewrite.md)
+- 2026-12-01 22:29 Designed a graphite and silver tunnel icon. The packaging script generates app icons from the project's PNG master.
+- 2026-12-01 22:23 Completed the SSH command panel, forwarding endpoint confirmation, and connection-stage logging for 0.1.1. Built the Apple Silicon app and DMG.
+- 2026-12-01 21:30 Completed the Rust tunnel manager, read-only import of legacy profiles, application packaging, and DMG verification. At this stage the Swift sources were retained for compatibility reference.
+- 2026-12-01 21:06 Added [project guidelines](AGENTS.md) and a project status page. Updated the README module descriptions and Git ignore rules.
 
-## 最近验证
+## Recent verification
 
-- 2026-12-01 23:41 27 项常规测试、3 项 OpenSSH 回环测试和严格 lint 通过。通过 5 次隔离 AppKit 启动验证语言切换与偏好恢复，切换时同一 TCP 流持续收发，未保存文字和光标选区保留。已从只读挂载的 DMG 启动主窗口，核对应用签名、双语资源和镜像校验和。
-- 2026-12-01 23:28 在隔离的 AppKit 窗口检查深浅色布局、回车保存与 Esc 取消、多规则增删、输入错误定位和既有设置保留。两端各填 `8282` 得到预期的本地转发配置。4 项定向测试、rustfmt、严格 Clippy 和 Apple Silicon 应用签名检查通过。
-- 2026-12-01 22:55 在移除旧工程后的仓库根目录通过 Cargo 构建、rustfmt、严格 Clippy、24 项常规测试和 3 项真实 SSH 回环测试。核对 9 个 Docker SSH 夹具路径均存在，CI 文件与退役前一致。
-- 2026-12-01 22:52 在独立的 Rust 工程中从零构建并打包 0.1.1，应用签名校验通过。24 项常规测试和 3 项真实 SSH 回环测试通过，覆盖 SwiftData 旧库导入、凭据认证、转发与重连。rustfmt 和严格 Clippy 通过。
-- 2026-12-01 22:29 从已签名的应用解包并核对 10 个图标规格，检查了 16、32、64、128 像素预览和 Finder 图标在深浅背景上的显示。带新图标的 DMG 通过校验。
-- 2026-12-01 22:23 启动打包后的 0.1.1，确认主窗口出现并可正常退出。只读挂载 DMG，确认应用内容与已验收的应用一致，签名与镜像校验通过。
-- 2026-12-01 22:22 24 项常规测试和 3 项回环 SSH 集成测试通过，rustfmt 与严格 Clippy 通过。停止应用连接后，复制的命令可通过实际本地、远程和 SOCKS 端口及配置文件继承的规则传输数据。使用隔离测试服务。
-- 2026-12-01 22:20 在 AppKit 主窗口点击命令面板和会话记录，核对实际随机监听端口、完整复制和按隧道名称筛选。长命令可滚动、全选。
-- 2026-12-01 21:32 只读挂载 DMG，核对其中的可执行文件与 Info.plist 和实际启动验收的应用逐字节一致；应用签名与 Applications 安装链接均有效。
-- 2026-12-01 21:30 17 项常规测试和 2 项回环 SSH 集成测试通过，rustfmt、严格 Clippy 通过。覆盖 SSH 配置导入、三种转发、跳板、密码、加密私钥、独立 ssh-agent、断线恢复、取消重连、端口冲突和服务端主机密钥变更。认证测试用隔离凭据替代实际钥匙串读取。
-- 2026-12-01 21:29 通过 LaunchServices 启动签名后的应用，在系统 sshd 上自动连接并往返传回 96 字节，正常退出后端口释放。DMG 校验和及应用签名均有效。
-- 2026-12-01 21:27 实际 AppKit 控件完成搜索、编辑、保存、菜单栏启停与会话记录检查；关闭主窗口后仍可传输，从菜单退出后释放端口。已核对主窗口、编辑器、会话记录画面。
-- 2026-12-01 21:07 三份根文档的 24 处本地链接均有效，占位符和空白检查通过。六个 Make 目标通过 dry-run 检查，五项 Git 忽略行为符合预期。本次未运行应用测试。
+- 2026-12-01 23:41 Passed 27 regular tests, three OpenSSH loopback tests, and strict lint. Five isolated AppKit launches verified language switching and preference persistence. The same TCP stream carried data during the switch, and unsaved text and its selection survived. Launched the main window from the read-only DMG and checked the signature, bilingual resources, and image checksum.
+- 2026-12-01 23:28 Checked light and dark layouts, Return to save, Escape to cancel, adding and removing multiple rules, input-error location, and preservation of existing settings in an isolated AppKit window. Entering `8282` at both ends produced the expected local forward. Four targeted tests, rustfmt, strict Clippy, and the Apple Silicon app signature check passed.
+- 2026-12-01 22:55 After retiring the old project, the Cargo build, rustfmt, strict Clippy, 24 regular tests, and three live loopback SSH tests passed from the repository root. Confirmed that all nine Docker SSH fixture paths existed and the CI files still matched the pre-retirement versions.
+- 2026-12-01 22:52 Built and packaged 0.1.1 from scratch in a standalone Rust project and verified its signature. Passed 24 regular tests and three live SSH loopback tests covering legacy SwiftData import, credential authentication, forwarding, and reconnection. Rustfmt and strict Clippy passed.
+- 2026-12-01 22:29 Extracted and checked all ten icon sizes from the signed app, reviewed the 16, 32, 64, and 128 pixel previews, and checked the Finder icon on light and dark backgrounds. The DMG with the new icon passed verification.
+- 2026-12-01 22:23 Launched packaged version 0.1.1, confirmed the main window opened, and quit normally. Mounted the DMG read-only and confirmed that its app matched the tested bundle. The signature and image checks passed.
+- 2026-12-01 22:22 Passed 24 regular tests, three loopback SSH integration tests, rustfmt, and strict Clippy. After stopping the app's connection, the copied command carried data through the actual local, remote, and SOCKS ports and rules inherited from the SSH config. Used an isolated test service.
+- 2026-12-01 22:20 Used the AppKit main window to check the command panel, session log, actual dynamically allocated ports, complete command copying, and tunnel-name filtering. Long commands supported scrolling and Select All.
+- 2026-12-01 21:32 Mounted the DMG read-only. Its executable and Info.plist matched the launched app byte for byte. The app signature and Applications symlink were valid.
+- 2026-12-01 21:30 Passed 17 regular tests, two loopback SSH integration tests, rustfmt, and strict Clippy. Coverage included SSH config import, all three forwarding types, jump hosts, passwords, encrypted keys, an isolated ssh-agent, disconnect recovery, retry cancellation, port conflicts, and server host-key changes. Authentication tests used isolated credentials in place of real keychain reads.
+- 2026-12-01 21:29 Launched the signed app through LaunchServices. It connected automatically to the system sshd, sent and received 96 bytes, and released the port after a normal quit. The DMG checksum and app signature were valid.
+- 2026-12-01 21:27 Used actual AppKit controls to search, edit, save, operate tunnels from the menu bar, and inspect the session log. Traffic continued after the main window closed. Quitting from the menu released the port. Reviewed the main window, editor, and session log screenshots.
+- 2026-12-01 21:07 All 24 local links in the three root documents resolved. Placeholder and whitespace checks passed, six Make targets passed dry runs, and five Git ignore checks behaved as expected. Application tests were outside this check.

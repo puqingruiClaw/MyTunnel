@@ -1,29 +1,29 @@
-# MyTunnel 项目规范
+# MyTunnel project guidelines
 
-MyTunnel 是面向 macOS 14 及以上的 SSH 端口转发管理器。现行应用使用 Cargo 构建，Rust 通过 AppKit 绘制主窗口和菜单栏，通过系统 OpenSSH 建立连接。
+MyTunnel manages SSH port forwarding on macOS 14 and later. Cargo builds the Rust application. AppKit provides the main window and menu bar, and the system OpenSSH client establishes connections.
 
-## 工程入口
+## Repository layout
 
-| 目录 | 职责 |
+| Directory | Purpose |
 | --- | --- |
-| `rust/` | 应用入口、原生界面、配置存储、SSH 生命周期、登录钥匙串及会话记录。模块依赖见 [Cargo.toml](Cargo.toml)。 |
-| `scripts/` | 应用与 DMG 打包、SSH 集成测试。 |
-| `Tests/Fixtures/` | 本地 Docker SSH 测试服务使用的固定密钥和配置，供 `make sshd-smoke` 验证。 |
-| `docs/` | 现行使用指南位于 `guides/`，旧设计、版本说明和已落地方案位于 `archive/`。 |
+| `rust/` | Application entry point, native UI, configuration storage, SSH lifecycle, login keychain, and session log. See [Cargo.toml](Cargo.toml) for dependencies. |
+| `scripts/` | Application and DMG packaging, and SSH integration tests. |
+| `Tests/Fixtures/` | Fixed keys and configuration for the local Docker SSH service used by `make sshd-smoke`. |
+| `docs/` | The current user guide lives in `guides/`. Earlier designs, release notes, and completed plans live in `archive/`. |
 
-## 工程约定
+## Engineering conventions
 
-- OpenSSH 确认转发已建立后才报告已连接。停止、重试和退出都需要回收当前连接的子进程及其跳板。
-- SSH 配置导入只枚举主机别名，实际连接交给系统 OpenSSH 解析选定的可信源文件。改动配置处理时同时覆盖导入后连接和手工创建的规则。
-- 密码与私钥口令只存入登录钥匙串。配置只含引用；askpass 只向当前连接启动的受验进程提供凭据。
-- 使用 `MYTUNNEL_DATA_DIR` 将测试配置与用户数据隔离。旧 SwiftData 库通过显式只读导入，新配置以防冲突的原子写入保存。
+- Report a tunnel as connected only after OpenSSH confirms forwarding. When stopping, retrying, or quitting, reap the connection's child process and its jump-host processes.
+- SSH configuration import enumerates host aliases. The system OpenSSH client reads the selected trusted file when connecting. Changes to configuration handling must cover both imported and manually configured forwarding rules.
+- Store passwords and private-key passphrases in the login keychain. Configuration files contain references. The askpass helper supplies credentials only to verified processes started for the current connection.
+- Set `MYTUNNEL_DATA_DIR` to isolate test configuration from user data. Import legacy SwiftData databases explicitly in read-only mode. Save new configuration with atomic writes that detect conflicts.
 
-## 常用验证
+## Verification
 
-`cargo run --locked` 启动，`make app` 打包。局部改动通过 `cargo test --locked model::` 等模块过滤器验证。跨模块改动运行 `make test` 和 `make lint`。
+Run the app with `cargo run --locked` and package it with `make app`. For a local change, filter tests by module, for example `cargo test --locked model::`. For changes across modules, run `make test` and `make lint`.
 
-连接、凭据或生命周期发生变化时，在装有 `asyncssh` 和 `bcrypt` 的 Python 环境中运行 `python3 scripts/test-rust-ssh.py`。此测试动态生成 SSH 身份，只监听回环地址。菜单栏和退出清理需从实际 macOS 应用验收。
+For connection, credential, or lifecycle changes, run `python3 scripts/test-rust-ssh.py` in a Python environment with `asyncssh` and `bcrypt`. The test generates its own SSH identities and listens on loopback. Verify menu bar operations and cleanup on quit in the macOS app.
 
-## 文档入口
+## Further reading
 
-[使用指南](docs/guides/rust-app.md) · [从旧版迁移](docs/guides/rust-app.md#从旧版-mytunnel-迁移) · [项目进度与验证](ROADMAP.md) · [Swift Beta 设计归档](docs/archive/swift-beta/DESIGN.md)
+[User guide](docs/guides/rust-app.md) · [Migrate from an earlier version](docs/guides/rust-app.md#migrate-from-the-swift-version-of-mytunnel) · [Project status and verification](ROADMAP.md) · [Archived Swift Beta design](docs/archive/swift-beta/DESIGN.md)

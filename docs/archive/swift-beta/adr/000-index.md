@@ -1,23 +1,23 @@
 # Architecture Decision Records
 
-本目录用 [MADR](https://adr.github.io/madr/) 风格记录 MyTunnel 的关键架构决策。
+This directory records MyTunnel's architecture decisions in [MADR](https://adr.github.io/madr/) format.
 
-## 索引
+## Index
 
-| # | 标题 | 状态 | 日期 |
+| # | Title | Status | Date |
 | --- | --- | --- | --- |
-| [001](001-ssh-wrapper.md) | 选择 SSH 引擎 A 的 Swift 集成方式 | Accepted（Swift Beta 历史决策） | 2026-07-29 |
-| 002 | ProxyJump 引擎兜底策略 | Planned (S4) | — |
+| [001](001-ssh-wrapper.md) | Swift integration for SSH engine A | Accepted (historical Swift Beta decision) | 2026-07-29 |
+| 002 | ProxyJump engine fallback policy | Planned (S4) | — |
 
-## 状态语义
+## Status definitions
 
-- **Proposed** — 起草中，尚未决策
-- **Accepted** — 已决策，正在生效
-- **Superseded by ADR-XXX** — 被后续 ADR 替换
-- **Deprecated** — 决策已过时但保留以供审计
+- **Proposed** means the decision is under discussion.
+- **Accepted** means the decision is in effect.
+- **Superseded by ADR-XXX** identifies a later decision that replaced this one.
+- **Deprecated** marks an obsolete decision retained for audit purposes.
 
-## 命名规范
+## Naming conventions
 
-- 文件名：`NNN-kebab-case-topic.md`
-- ADR 编号连续、不复用；被替换的 ADR 保留原文档并在头部标注 `Superseded by ADR-XXX`
-- 每份 ADR 必须包含：Context / Decision Drivers / Options / Decision / Consequences / Rollback
+- Use the filename `NNN-kebab-case-topic.md`.
+- Assign consecutive numbers and never reuse them. Keep superseded records and mark them `Superseded by ADR-XXX` at the top.
+- Each ADR must include Context, Decision Drivers, Options, Decision, Consequences, and Rollback.
