@@ -718,7 +718,19 @@ define_class!(
         }
         #[unsafe(method(addRule:))]
         fn add_rule(&self, _: &AnyObject) {
-            if let Some(editor) = self.ivars().editor.borrow().as_ref() { editor.add_rule(); }
+            if let Some(editor) = self.ivars().editor.borrow_mut().as_mut() { editor.rules.add(self); }
+        }
+        #[unsafe(method(removeRule:))]
+        fn remove_rule(&self, sender: &NSButton) {
+            if let Some(editor) = self.ivars().editor.borrow_mut().as_mut() { editor.rules.remove(sender); }
+        }
+        #[unsafe(method(changeRuleKind:))]
+        fn change_rule_kind(&self, sender: &NSPopUpButton) {
+            if let Some(editor) = self.ivars().editor.borrow().as_ref() { editor.rules.kind_changed(sender); }
+        }
+        #[unsafe(method(editorPage:))]
+        fn editor_page(&self, sender: &NSSegmentedControl) {
+            if let Some(editor) = self.ivars().editor.borrow().as_ref() { editor.show_advanced(sender.selectedSegment() == 1); }
         }
         #[unsafe(method(removeProfile:))]
         fn remove_profile(&self, _: &AnyObject) { self.remove_selected(); }
@@ -862,7 +874,7 @@ impl Delegate {
         {
             return Err("此隧道已更改。请取消编辑，重新打开最新配置。".into());
         }
-        let secret = editor.secret.stringValue().to_string();
+        let secret = editor.secret().stringValue().to_string();
         let mut new_account = None;
         if !secret.is_empty() {
             let account = format!("rust-{}", Profile::default().id);

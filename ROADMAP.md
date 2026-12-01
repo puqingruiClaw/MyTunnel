@@ -16,6 +16,7 @@ Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 最近完成
 
+- 2026-12-01 23:28 简化原生隧道编辑器，常规页合并用户名与主机，改为逐行填写转发地址。凭据、跳板和重连等选项移到高级页。[编辑器使用示例](docs/guides/rust-app.md#建立第一条隧道)
 - 2026-12-01 22:58 移除旧 Swift 构建、测试和 SwiftLint 的 GitHub Actions 工作流及专用配置。
 - 2026-12-01 22:54 移除 42 个 Swift 源文件、18 个 Swift 测试、SwiftPM 清单和 SwiftFormat 配置，保留 Docker SSH 测试夹具。退役前的完整工程可从 Git 提交 `dbbb813` 查阅。
 - 2026-12-01 22:53 已归档 Swift Beta 的设计、计划、变更记录、使用指南与架构决策，并更新 Rust 打包及本地 Docker SSH 测试说明。[历史设计](docs/archive/swift-beta/DESIGN.md) · [Rust 重构验收方案](docs/archive/2026-12-01-rust-rewrite.md)
@@ -26,6 +27,7 @@ Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 最近验证
 
+- 2026-12-01 23:28 在隔离的 AppKit 窗口检查深浅色布局、回车保存与 Esc 取消、多规则增删、输入错误定位和既有设置保留。两端各填 `8282` 得到预期的本地转发配置。4 项定向测试、rustfmt、严格 Clippy 和 Apple Silicon 应用签名检查通过。
 - 2026-12-01 22:55 在移除旧工程后的仓库根目录通过 Cargo 构建、rustfmt、严格 Clippy、24 项常规测试和 3 项真实 SSH 回环测试。核对 9 个 Docker SSH 夹具路径均存在，CI 文件与退役前一致。
 - 2026-12-01 22:52 在独立的 Rust 工程中从零构建并打包 0.1.1，应用签名校验通过。24 项常规测试和 3 项真实 SSH 回环测试通过，覆盖 SwiftData 旧库导入、凭据认证、转发与重连。rustfmt 和严格 Clippy 通过。
 - 2026-12-01 22:29 从已签名的应用解包并核对 10 个图标规格，检查了 16、32、64、128 像素预览和 Finder 图标在深浅背景上的显示。带新图标的 DMG 通过校验。

@@ -17,8 +17,10 @@ make app-open
 ## 连接第一条隧道
 
 1. 在「文件 → 导入 SSH 配置」中选择可信的 SSH 配置文件，例如 `~/.ssh/config`。MyTunnel 保留别名和文件路径，连接时由 OpenSSH 读取 `Include`、`ProxyJump` 和身份配置。
-2. 已有 `LocalForward`、`RemoteForward` 或 `DynamicForward` 的主机可直接连接。若只有主机别名，点击「编辑」添加规则。例如，`L 127.0.0.1 15432 db.internal 5432` 会通过该主机把本机端口 15432 转发到数据库。
+2. 已有 `LocalForward`、`RemoteForward` 或 `DynamicForward` 的主机可直接连接。若只有主机别名，点击「编辑 → 添加规则」，选择「本地」，监听地址填 `15432`，目标地址填 `db.internal:5432`。
 3. 点击「连接」。对于上述示例，数据库客户端连接 `127.0.0.1:15432` 即可。关闭主窗口后，仍可从菜单栏查看状态、停止或重连。
+
+手工新建时，在「SSH 地址」填 `用户@主机` 或 SSH 别名，再填写转发规则即可保存。名称留空时使用主机名，端口、跳板、私钥和自动重连等设置在「高级」中。[新建与编辑隧道](docs/guides/rust-app.md#建立第一条隧道)
 
 迁移已有脚本时，可在隧道详情中查看并复制等效 SSH 命令，对照 OpenSSH 已确认的转发规则，并从会话记录检查连接过程。[核对 SSH 命令和转发](docs/guides/rust-app.md#核对-ssh-命令和转发)
 

@@ -129,7 +129,7 @@ pub(crate) fn valid_host(host: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
 }
 
-fn valid_user(user: &str) -> bool {
+pub(crate) fn valid_user(user: &str) -> bool {
     !user.starts_with('-')
         && !user.is_empty()
         && user.bytes().all(|c| {
@@ -137,7 +137,7 @@ fn valid_user(user: &str) -> bool {
         })
 }
 
-fn valid_jump(hop: &str) -> bool {
+pub(crate) fn valid_jump(hop: &str) -> bool {
     let hostport = match hop.rsplit_once('@') {
         Some((user, hp)) if valid_user(user) && !user.contains('@') => hp,
         Some(_) => return false,
