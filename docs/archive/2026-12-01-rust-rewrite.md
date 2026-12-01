@@ -1,12 +1,12 @@
 # MyTunnel Rust 重构验收方案
 
-状态：已选定全 Rust 的 macOS 应用和系统 OpenSSH。当前验收结果见[项目进度](../../ROADMAP.md)。
+状态：Rust 版已交付，方案归档。当前验收结果见[项目进度](../../ROADMAP.md)。
 
 ## 重构前的 Swift 版本
 
-MyTunnel 的 macOS 主窗口和菜单栏已有多隧道管理入口。SwiftData 保存主机与转发配置，密码和私钥口令由 Keychain 保存。现有连接入口在 [AppState.swift](../../Sources/App/AppState.swift)，其引擎协议要求连接成功返回时认证和转发均已就绪。[引擎协议](../../Sources/SSH/SSHEngine.swift)
+MyTunnel 的 macOS 主窗口和菜单栏已有多隧道管理入口。SwiftData 保存主机与转发配置，密码和私钥口令由 Keychain 保存。现有连接入口在 [AppState.swift](https://github.com/puqingruiClaw/MyTunnel/blob/dbbb813fa3a961cdab3e093c7c66e2c486493954/Sources/App/AppState.swift)，其引擎协议要求连接成功返回时认证和转发均已就绪。[引擎协议](https://github.com/puqingruiClaw/MyTunnel/blob/dbbb813fa3a961cdab3e093c7c66e2c486493954/Sources/SSH/SSHEngine.swift)
 
-当前实现有两个直接影响切换的缺口。SSH 配置导入能预览跳板，但保存时只写入主机记录。应用默认使用的 libssh2 引擎遇到跳板链会返回错误。[导入实现](../../Sources/UI/Import/ImportWizardViewModel.swift) · [引擎实现](../../Sources/SSH/LibSSH2Engine.swift)
+当前实现有两个直接影响切换的缺口。SSH 配置导入能预览跳板，但保存时只写入主机记录。应用默认使用的 libssh2 引擎遇到跳板链会返回错误。[导入实现](https://github.com/puqingruiClaw/MyTunnel/blob/dbbb813fa3a961cdab3e093c7c66e2c486493954/Sources/UI/Import/ImportWizardViewModel.swift) · [引擎实现](https://github.com/puqingruiClaw/MyTunnel/blob/dbbb813fa3a961cdab3e093c7c66e2c486493954/Sources/SSH/LibSSH2Engine.swift)
 
 ## 已选定的重构范围
 

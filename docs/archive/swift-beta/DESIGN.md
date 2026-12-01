@@ -1,5 +1,7 @@
 # MyTunnel 设计文档
 
+> 设计文档归档于 Swift Beta 阶段。现行应用架构见[工程入口](../../../AGENTS.md)。
+
 > 一款面向 macOS 的原生 SSH 端口转发管理工具，对标 [Core Tunnel](https://codinn.com/tunnel/)。
 > 目标：让开发者、运维人员在本机以图形化、"点一下即通"的方式，管理与远端服务器之间的 Local / Remote / Dynamic(SOCKS) / Jump Host 端口转发。
 

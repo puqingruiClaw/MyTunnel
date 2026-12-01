@@ -1,10 +1,10 @@
 # MyTunnel · 测试固件（Test Fixtures）
 
-本目录存放 **Sprint S1 及后续测试** 所需的静态密钥与配置。
+本目录存放本地 Docker SSH 测试服务和 `make sshd-smoke` 使用的固定密钥与配置。Rust 回环集成测试另行生成临时密钥。
 
 ## ⚠️ 安全声明
 
-**这些密钥仅用于本仓库的本地测试与 CI，绝不用于任何生产环境。**
+**这些密钥专供本地 Docker 测试环境使用。**
 
 - 私钥 `tester_ed25519` 与 host key 私钥都**明文提交到 git**——这是刻意的，
   为了让每个开发者 clone 后无需额外步骤即可跑测试。
@@ -23,7 +23,7 @@ Tests/Fixtures/
 │   └── tester_ed25519.pub          # 公钥——被 compose 挂载到容器作 authorized_keys
 ├── sshd-host-keys/                 # 服务端 host key（保证容器重建后指纹不变）
 │   ├── ssh_host_ed25519_key(.pub)
-│   └── ssh_host_rsa_key(.pub)      # 保留 RSA 是为了 T1.2 验证 libssh2 对 rsa-sha2-* 的支持
+│   └── ssh_host_rsa_key(.pub)      # Docker 测试服务的 RSA 主机密钥
 └── known_hosts                     # 预计算好的宿主机 known_hosts，可直接 -o UserKnownHostsFile 使用
 ```
 
@@ -54,7 +54,7 @@ ssh -p 2222 \
     -o IdentitiesOnly=yes \
     tester@127.0.0.1 echo hello-from-tunnel
 
-# Local Forward Spike（T1.2 会用）
+# 使用本地转发访问容器网络中的 HTTP 服务
 ssh -p 2222 -N -L 8080:target-http:80 \
     -i Tests/Fixtures/ssh-keys/tester_ed25519 \
     -o UserKnownHostsFile=Tests/Fixtures/known_hosts \
