@@ -6,6 +6,8 @@ const LISTEN_X: f64 = 94.;
 pub(in crate::ui) struct RuleList {
     list: Object<ProfileRows>,
     rows: Vec<RuleRow>,
+    title: Object<NSTextField>,
+    add_button: Object<NSButton>,
     empty: Object<NSTextField>,
     headers: Vec<Object<NSTextField>>,
     imported: bool,
@@ -32,17 +34,11 @@ impl RuleList {
         let section = NSView::initWithFrame(NSView::alloc(d.mtm()), frame);
         add(parent, &section);
         let (width, height) = (frame.size.width, frame.size.height);
-        label(
-            &section,
-            "转发规则",
-            rect(0., height - 28., 164., 25.),
-            17.,
-            true,
-        );
+        let title = label(&section, "", rect(0., height - 28., 164., 25.), 17., true);
         let button = action(
             &section,
             d,
-            "添加规则",
+            "",
             sel!(addRule:),
             rect(width - 91., height - 30., 90., 28.),
         );
@@ -55,10 +51,10 @@ impl RuleList {
         }
         let list_width = width - 15.;
         let target_x = target_column(list_width);
-        let headers = [("类型", 1.), ("监听地址", LISTEN_X), ("目标地址", target_x)]
+        let headers = [1., LISTEN_X, target_x]
             .into_iter()
-            .map(|(title, x)| {
-                let name = label(&section, title, rect(x, height - 56., 92., 18.), 11., false);
+            .map(|x| {
+                let name = label(&section, "", rect(x, height - 56., 92., 18.), 11., false);
                 muted(&name);
                 name
             })
@@ -75,21 +71,13 @@ impl RuleList {
         };
         scroll.setDocumentView(Some(&list));
         add(&section, &scroll);
-        let empty = label(
-            &section,
-            if imported {
-                "沿用 SSH 配置文件中的转发规则"
-            } else {
-                "添加一条转发规则以继续"
-            },
-            rect(0., height - 66., width, 21.),
-            13.,
-            false,
-        );
+        let empty = label(&section, "", rect(0., height - 66., width, 21.), 13., false);
         muted(&empty);
         let mut editor = Self {
             list,
             rows: Vec::new(),
+            title,
+            add_button: button,
             empty,
             headers,
             imported,
@@ -104,6 +92,34 @@ impl RuleList {
         editor
     }
 
+    pub(super) fn relocalize(&self) {
+        self.title
+            .setStringValue(&string(tr("转发规则", "Forwarding rules")));
+        self.add_button
+            .setTitle(&string(tr("添加规则", "Add Rule")));
+        for (header, title) in self.headers.iter().zip([
+            tr("类型", "Type"),
+            tr("监听地址", "Listen address"),
+            tr("目标地址", "Destination"),
+        ]) {
+            header.setStringValue(&string(title));
+        }
+        self.empty.setStringValue(&string(if self.imported {
+            tr(
+                "沿用 SSH 配置文件中的转发规则",
+                "Using forwarding rules from the SSH config",
+            )
+        } else {
+            tr(
+                "添加一条转发规则以继续",
+                "Add a forwarding rule to continue",
+            )
+        }));
+        for row in &self.rows {
+            row.relocalize();
+        }
+    }
+
     fn push(&mut self, d: &Delegate, seed: Option<&Forward>) {
         let width = self.list.frame().size.width;
         let view = NSView::initWithFrame(NSView::alloc(d.mtm()), rect(0., 0., width, ROW_HEIGHT));
@@ -112,7 +128,7 @@ impl RuleList {
             rect(0., 4., 86., 29.),
             false,
         );
-        for name in ["本地", "远程", "SOCKS"] {
+        for name in kind_titles() {
             kind.addItemWithTitle(&string(name));
         }
         kind.selectItemAtIndex(match seed.map(|r| r.kind) {
@@ -124,7 +140,6 @@ impl RuleList {
             kind.setTarget(Some(d));
             kind.setAction(Some(sel!(changeRuleKind:)));
         }
-        kind.setToolTip(Some(&string("选择本地、远程或动态 SOCKS 转发")));
         add(&view, &kind);
         let target_x = target_column(width);
         let listen = address_field(
@@ -132,8 +147,6 @@ impl RuleList {
             rect(LISTEN_X, 5., target_x - LISTEN_X - 18., 25.),
             seed.map(|r| format_endpoint(&r.bind, r.port))
                 .unwrap_or_default(),
-            "如 8080",
-            "监听地址和端口（只填端口时使用 127.0.0.1）",
         );
         let target_rect = rect(target_x, 5., width - target_x - 32., 25.);
         let target = address_field(
@@ -142,10 +155,8 @@ impl RuleList {
             seed.filter(|r| !r.target.is_empty())
                 .map(|r| format_endpoint(&r.target, r.target_port))
                 .unwrap_or_default(),
-            "如 localhost:80",
-            "目标地址和端口（只填端口时使用 localhost）",
         );
-        let socks = label(&view, "由 SOCKS 客户端指定", target_rect, 12., false);
+        let socks = label(&view, "", target_rect, 12., false);
         muted(&socks);
         let remove = action(
             &view,
@@ -155,10 +166,9 @@ impl RuleList {
             rect(width - 27., 4., 27., 28.),
         );
         remove.setBordered(false);
-        remove.setToolTip(Some(&string("移除这条转发规则")));
         if let Some(symbol) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &string("minus.circle"),
-            Some(&string("移除这条转发规则")),
+            None,
         ) {
             remove.setImage(Some(&symbol));
             remove.setImagePosition(NSCellImagePosition::ImageOnly);
@@ -174,6 +184,7 @@ impl RuleList {
             remove,
             seed: seed.cloned(),
         };
+        row.relocalize();
         row.sync_kind();
         self.rows.push(row);
     }
@@ -223,9 +234,12 @@ impl RuleList {
         }
     }
 
-    pub(super) fn forwards(&self) -> Result<Vec<Forward>, String> {
+    pub(super) fn forwards(&self) -> Result<Vec<Forward>, FormError> {
         if self.rows.is_empty() && !self.imported {
-            return Err("请添加一条转发规则。".into());
+            return Err(FormError::validation(
+                "请添加一条转发规则。",
+                "Add a forwarding rule.",
+            ));
         }
         self.rows
             .iter()
@@ -237,7 +251,13 @@ impl RuleList {
                     &row.target.stringValue().to_string(),
                     row.seed.as_ref(),
                 )
-                .map_err(|reason| format!("第 {} 条规则，{reason}", i + 1))
+                .map_err(|reason| {
+                    let n = i + 1;
+                    FormError::validation(
+                        format!("第 {n} 条规则，{}", reason.text(Lang::Zh)),
+                        format!("Rule {n}: {}", reason.text(Lang::En)),
+                    )
+                })
             })
             .collect()
     }
@@ -247,7 +267,55 @@ fn target_column(width: f64) -> f64 {
     (LISTEN_X + width - 32.) / 2. + 9.
 }
 
+fn kind_titles() -> [&'static str; 3] {
+    [tr("本地", "Local"), tr("远程", "Remote"), "SOCKS"]
+}
+
 impl RuleRow {
+    fn relocalize(&self) {
+        for (index, title) in kind_titles().into_iter().enumerate() {
+            if let Some(item) = self.kind.itemAtIndex(index as isize) {
+                item.setTitle(&string(title));
+            }
+        }
+        self.kind.synchronizeTitleAndSelectedItem();
+        let kind_label = string(tr("转发类型", "Forwarding type"));
+        self.kind.setAccessibilityLabel(Some(&kind_label));
+        self.kind.setToolTip(Some(&string(tr(
+            "选择本地、远程或动态 SOCKS 转发",
+            "Choose local, remote or dynamic SOCKS forwarding",
+        ))));
+        for (field, hint, description) in [
+            (
+                &self.listen,
+                tr("如 8080", "e.g. 8080"),
+                tr(
+                    "监听地址和端口（只填端口时使用 127.0.0.1）",
+                    "Listen address and port (port alone uses 127.0.0.1)",
+                ),
+            ),
+            (
+                &self.target,
+                tr("如 localhost:80", "e.g. localhost:80"),
+                tr(
+                    "目标地址和端口（只填端口时使用 localhost）",
+                    "Destination address and port (port alone uses localhost)",
+                ),
+            ),
+        ] {
+            field.setPlaceholderString(Some(&string(hint)));
+            field.setToolTip(Some(&string(description)));
+            field.setAccessibilityLabel(Some(&string(description)));
+        }
+        self.socks.setStringValue(&string(tr(
+            "由 SOCKS 客户端指定",
+            "Set by the SOCKS client",
+        )));
+        let remove = string(tr("移除这条转发规则", "Remove this forwarding rule"));
+        self.remove.setAccessibilityLabel(Some(&remove));
+        self.remove.setToolTip(Some(&remove));
+    }
+
     fn selected_kind(&self) -> ForwardKind {
         match self.kind.indexOfSelectedItem() {
             1 => ForwardKind::Remote,
@@ -263,19 +331,10 @@ impl RuleRow {
     }
 }
 
-fn address_field(
-    parent: &NSView,
-    frame: NSRect,
-    value: String,
-    hint: &str,
-    name: &str,
-) -> Object<NSTextField> {
+fn address_field(parent: &NSView, frame: NSRect, value: String) -> Object<NSTextField> {
     let field = NSTextField::textFieldWithString(&string(&value), parent.mtm());
     field.setFrame(frame);
     field.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(12., 0.)));
-    field.setPlaceholderString(Some(&string(hint)));
-    field.setToolTip(Some(&string(name)));
-    field.setAccessibilityLabel(Some(&string(name)));
     add(parent, &field);
     field
 }
@@ -293,33 +352,52 @@ fn parse_endpoint(
     original: Option<&str>,
     listener: bool,
     allow_zero: bool,
-) -> Result<(String, u16), String> {
-    let name = if listener {
-        "监听地址"
+) -> Result<(String, u16), FormError> {
+    let (zh, en) = if listener {
+        ("监听地址", "Listen address")
     } else {
-        "目标地址"
+        ("目标地址", "Destination")
+    };
+    let issue = |zh_reason: &str, en_reason: &str| {
+        FormError::validation(format!("{zh}{zh_reason}"), format!("{en}: {en_reason}"))
     };
     let value = value.trim();
     let (host, port) = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
         (if listener { "127.0.0.1" } else { "localhost" }, value)
     } else {
-        value
-            .rsplit_once(':')
-            .ok_or_else(|| format!("{name}须填写端口或完整的主机和端口。"))?
+        value.rsplit_once(':').ok_or_else(|| {
+            issue(
+                "须填写端口或完整的主机和端口。",
+                "enter a port or host:port.",
+            )
+        })?
     };
     let host = if host.contains(':') {
         host.strip_prefix('[')
             .and_then(|h| h.strip_suffix(']'))
-            .ok_or_else(|| format!("{name}中的 IPv6 地址须使用方括号，如 [::1]:8282。"))?
+            .ok_or_else(|| {
+                issue(
+                    "中的 IPv6 地址须使用方括号，如 [::1]:8282。",
+                    "wrap IPv6 addresses in brackets, e.g. [::1]:8282.",
+                )
+            })?
     } else {
         host
     };
     if host.contains(['[', ']']) || !(model::valid_host(host) || listener && host == "*") {
-        return Err(format!("{name}中的主机名或 IP 地址无效。"));
+        return Err(issue(
+            "中的主机名或 IP 地址无效。",
+            "invalid host name or IP address.",
+        ));
     }
-    let port: u16 = port.parse().map_err(|_| format!("{name}中的端口无效。"))?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| issue("中的端口无效。", "invalid port."))?;
     if port == 0 && !allow_zero {
-        return Err(format!("{name}中的端口须为 1 至 65535。"));
+        return Err(issue(
+            "中的端口须为 1 至 65535。",
+            "use a port from 1 to 65535.",
+        ));
     }
     // Preserve the stored spelling (including brackets) when only the port changes.
     let saved = original.filter(|s| s.trim_start_matches('[').trim_end_matches(']') == host);
@@ -331,7 +409,7 @@ fn compose_forward(
     listen: &str,
     target: &str,
     seed: Option<&Forward>,
-) -> Result<Forward, String> {
+) -> Result<Forward, FormError> {
     let (bind, port) = parse_endpoint(
         listen,
         seed.map(|r| r.bind.as_str()),
@@ -426,6 +504,7 @@ mod tests {
             assert!(
                 compose_forward(ForwardKind::Local, invalid, "localhost:22", None)
                     .unwrap_err()
+                    .text(Lang::Zh)
                     .contains("监听地址"),
                 "{invalid}"
             );
@@ -433,7 +512,8 @@ mod tests {
         assert!(
             compose_forward(ForwardKind::Remote, "*:0", "localhost:0", None)
                 .unwrap_err()
-                .contains("目标地址")
+                .text(Lang::En)
+                .contains("Destination")
         );
         assert!(compose_forward(ForwardKind::Local, "localhost:0", "*:22", None).is_err());
         assert!(compose_forward(ForwardKind::Dynamic, "localhost:0", "", None).is_err());

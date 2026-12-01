@@ -14,6 +14,8 @@ make app-open
 
 已有 `MyTunnel.app` 的用户可以直接打开应用。若要生成可拖入「应用程序」的安装镜像，运行 `make dmg`，产物位于 `dist/rust/`。本地构建默认使用 ad-hoc 签名，尚未经 Apple 公证。
 
+在「MyTunnel → 语言 / Language」可随时切换简体中文或英文。首次启动按 macOS 的首选语言选择，之后记住你的选择。You can switch to English from **MyTunnel → 语言 / Language → English**.
+
 ## 连接第一条隧道
 
 1. 在「文件 → 导入 SSH 配置」中选择可信的 SSH 配置文件，例如 `~/.ssh/config`。MyTunnel 保留别名和文件路径，连接时由 OpenSSH 读取 `Include`、`ProxyJump` 和身份配置。

@@ -2,7 +2,7 @@
 
 ## 当前阶段
 
-MyTunnel 0.1.1 的应用、测试和打包均使用 Cargo。旧 Swift 工程已退役，Rust 应用继续支持导入旧版数据库。[使用指南](docs/guides/rust-app.md)
+MyTunnel 0.1.2 支持简体中文与英文即时切换。应用、测试和打包均使用 Cargo，Rust 应用支持导入旧版数据库。[使用指南](docs/guides/rust-app.md)
 
 本地使用 `make test`、`make lint` 和 `python3 scripts/test-rust-ssh.py` 验证 Rust。
 
@@ -16,6 +16,7 @@ Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 最近完成
 
+- 2026-12-01 23:41 完成中英文界面、通知与会话记录的本地化，从应用或菜单栏选择语言，重启后恢复。已打包 0.1.2 Apple Silicon DMG。
 - 2026-12-01 23:28 简化原生隧道编辑器，常规页合并用户名与主机，改为逐行填写转发地址。凭据、跳板和重连等选项移到高级页。[编辑器使用示例](docs/guides/rust-app.md#建立第一条隧道)
 - 2026-12-01 22:58 移除旧 Swift 构建、测试和 SwiftLint 的 GitHub Actions 工作流及专用配置。
 - 2026-12-01 22:54 移除 42 个 Swift 源文件、18 个 Swift 测试、SwiftPM 清单和 SwiftFormat 配置，保留 Docker SSH 测试夹具。退役前的完整工程可从 Git 提交 `dbbb813` 查阅。
@@ -27,6 +28,7 @@ Developer ID 签名及 Apple 公证待后续发布阶段处理。
 
 ## 最近验证
 
+- 2026-12-01 23:41 27 项常规测试、3 项 OpenSSH 回环测试和严格 lint 通过。通过 5 次隔离 AppKit 启动验证语言切换与偏好恢复，切换时同一 TCP 流持续收发，未保存文字和光标选区保留。已从只读挂载的 DMG 启动主窗口，核对应用签名、双语资源和镜像校验和。
 - 2026-12-01 23:28 在隔离的 AppKit 窗口检查深浅色布局、回车保存与 Esc 取消、多规则增删、输入错误定位和既有设置保留。两端各填 `8282` 得到预期的本地转发配置。4 项定向测试、rustfmt、严格 Clippy 和 Apple Silicon 应用签名检查通过。
 - 2026-12-01 22:55 在移除旧工程后的仓库根目录通过 Cargo 构建、rustfmt、严格 Clippy、24 项常规测试和 3 项真实 SSH 回环测试。核对 9 个 Docker SSH 夹具路径均存在，CI 文件与退役前一致。
 - 2026-12-01 22:52 在独立的 Rust 工程中从零构建并打包 0.1.1，应用签名校验通过。24 项常规测试和 3 项真实 SSH 回环测试通过，覆盖 SwiftData 旧库导入、凭据认证、转发与重连。rustfmt 和严格 Clippy 通过。

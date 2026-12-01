@@ -1,5 +1,6 @@
 mod activity;
 mod credentials;
+mod i18n;
 mod model;
 mod runtime;
 mod ui;

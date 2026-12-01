@@ -1,4 +1,5 @@
 //! The test fixture starts two loopback SSH servers and an echo target.
+use super::i18n::Lang;
 use super::model::{Forward, ForwardKind, Profile};
 use super::runtime::Manager;
 use std::io::{Read, Write};
@@ -129,11 +130,21 @@ fn openssh_data_and_lifecycle() {
     wait_status(&mut manager, &tunnel.id, "Reconnecting");
     let retry = manager.take_diagnostics();
     assert!(retry.iter().any(|event| {
-        event.profile_id == tunnel.id && event.message.contains("1 秒后进行第 1 次重连")
+        event.profile_id == tunnel.id
+            && event
+                .message
+                .text(Lang::Zh)
+                .contains("1 秒后进行第 1 次重连")
+            && event.message.text(Lang::En).contains("Retry #1 in 1 s")
     }));
     wait_status(&mut manager, &tunnel.id, "Connected");
     assert!(manager.take_diagnostics().iter().any(|event| {
-        event.profile_id == tunnel.id && event.message.contains("OpenSSH 已确认转发")
+        event.profile_id == tunnel.id
+            && event.message.text(Lang::Zh).contains("OpenSSH 已确认转发")
+            && event
+                .message
+                .text(Lang::En)
+                .contains("OpenSSH confirmed forwarding")
     }));
     verify_echo(&mut stream(ports[0]));
     manager.stop(&tunnel.id);
@@ -174,7 +185,12 @@ fn openssh_data_and_lifecycle() {
     wait_status(&mut manager, &collision.id, "Failed");
     assert!(manager.confirmed_forwards(&collision.id).is_empty());
     assert!(manager.take_diagnostics().iter().any(|event| {
-        event.profile_id == collision.id && event.message.contains("申请转发失败")
+        event.profile_id == collision.id
+            && event.message.text(Lang::Zh).contains("申请转发失败")
+            && event
+                .message
+                .text(Lang::En)
+                .contains("Forwarding request failed")
     }));
     collision.forwards[0].kind = ForwardKind::Remote;
     manager.start(&collision).unwrap();

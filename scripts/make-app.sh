@@ -128,6 +128,11 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleName</key>
@@ -172,6 +177,10 @@ PLIST
 
 # --- 5. 应用图标 ---
 cp "$ICON_STAGE/AppIcon.icns" "${RES_DIR}/AppIcon.icns"
+for locale in en zh-Hans; do
+  mkdir -p "$RES_DIR/$locale.lproj"
+  cp "assets/$locale.lproj/InfoPlist.strings" "$RES_DIR/$locale.lproj/"
+done
 
 # --- 6. codesign（ad-hoc 或指定身份） ---
 echo "▶ codesign"

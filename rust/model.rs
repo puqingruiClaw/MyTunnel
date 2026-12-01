@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,7 +12,7 @@ pub use import::{import_legacy, import_ssh_config};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn fresh_id() -> String {
+pub(crate) fn fresh_id() -> String {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -229,6 +229,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn directory(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn open() -> Result<Self, String> {
         let dir = match std::env::var_os("MYTUNNEL_DATA_DIR") {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),

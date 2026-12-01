@@ -131,9 +131,17 @@ fn render(profile: &Profile, allocated: Option<&[Option<u16>]>) -> Result<String
         {
             port
         } else if rule.kind == ForwardKind::Local {
-            return Err("请先连接隧道，取得随机分配的本地端口后即可复制命令。".into());
+            return Err(crate::i18n::tr(
+                "请先连接隧道，取得随机分配的本地端口后即可复制命令。",
+                "Connect the tunnel to obtain its assigned local port before copying the command.",
+            )
+            .into());
         } else if allocated.is_some() {
-            return Err("OpenSSH 未返回本次连接分配的远程端口。".into());
+            return Err(crate::i18n::tr(
+                "OpenSSH 未返回本次连接分配的远程端口。",
+                "OpenSSH did not return the remote port assigned to this connection.",
+            )
+            .into());
         } else {
             0 // OpenSSH can request a new remote port directly with -R.
         };
@@ -159,13 +167,24 @@ fn terminal_path(value: &str) -> Result<Cow<'_, str>, String> {
         return Ok(Cow::Borrowed(value));
     }
     // Preserve symlinks and allow paths that only exist when the command is run.
-    let path = std::path::absolute(path).map_err(|_| "无法读取 MyTunnel 的当前工作目录。")?;
+    let path = std::path::absolute(path).map_err(|_| {
+        crate::i18n::tr(
+            "无法读取 MyTunnel 的当前工作目录。",
+            "Cannot read MyTunnel’s current working directory.",
+        )
+    })?;
     path.into_os_string()
         .into_string()
         .ok()
         .filter(|s| !s.chars().any(char::is_control))
         .map(Cow::Owned)
-        .ok_or_else(|| "当前工作目录无法用单行终端命令表示。".into())
+        .ok_or_else(|| {
+            crate::i18n::tr(
+                "当前工作目录无法用单行终端命令表示。",
+                "The current working directory cannot be represented in a single-line command.",
+            )
+            .into()
+        })
 }
 
 fn shell_word(word: &str) -> String {
