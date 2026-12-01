@@ -4,6 +4,7 @@ use super::runtime::Manager;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn wait_status(manager: &mut Manager, id: &str, wanted: &str) -> String {
@@ -39,6 +40,22 @@ fn verify_echo(stream: &mut TcpStream) {
     let mut received = vec![0; payload.len()];
     stream.read_exact(&mut received).unwrap();
     assert_eq!(&received, payload);
+}
+
+fn verify_socks(port: u16, target: u16) {
+    let mut socks = stream(port);
+    socks.write_all(&[5, 1, 0]).unwrap();
+    let mut method = [0; 2];
+    socks.read_exact(&mut method).unwrap();
+    assert_eq!(method, [5, 0]);
+    let [hi, lo] = target.to_be_bytes();
+    socks
+        .write_all(&[5, 1, 0, 1, 127, 0, 0, 1, hi, lo])
+        .unwrap();
+    let mut reply = [0; 10];
+    socks.read_exact(&mut reply).unwrap();
+    assert_eq!(reply[..4], [5, 0, 0, 1]);
+    verify_echo(&mut socks);
 }
 
 fn available_ports(count: usize) -> Vec<u16> {
@@ -91,24 +108,11 @@ fn openssh_data_and_lifecycle() {
     wait_status(&mut manager, &tunnel.id, "Connected");
     verify_echo(&mut stream(ports[0]));
     verify_echo(&mut stream(ports[1]));
-    let mut socks = stream(ports[2]);
-    socks.write_all(&[5, 1, 0]).unwrap();
-    let mut method = [0; 2];
-    socks.read_exact(&mut method).unwrap();
-    assert_eq!(method, [5, 0]);
-    let [hi, lo] = target.to_be_bytes();
-    socks
-        .write_all(&[5, 1, 0, 1, 127, 0, 0, 1, hi, lo])
-        .unwrap();
-    let mut reply = [0; 10];
-    socks.read_exact(&mut reply).unwrap();
-    assert_eq!(reply[..4], [5, 0, 0, 1]);
-    verify_echo(&mut socks);
+    verify_socks(ports[2], target);
     assert!(
         dir.join("jump-used").exists(),
         "no direct-tcpip request through jump host"
     );
-    drop(socks);
 
     let second = fixture_profile(&dir.join("configured"), "direct");
     manager.start(&second).unwrap();
@@ -120,9 +124,17 @@ fn openssh_data_and_lifecycle() {
         .unwrap();
     verify_echo(&mut stream(from_config));
 
+    manager.take_diagnostics();
     std::fs::write(dir.join("disconnect"), b"").unwrap();
     wait_status(&mut manager, &tunnel.id, "Reconnecting");
+    let retry = manager.take_diagnostics();
+    assert!(retry.iter().any(|event| {
+        event.profile_id == tunnel.id && event.message.contains("1 秒后进行第 1 次重连")
+    }));
     wait_status(&mut manager, &tunnel.id, "Connected");
+    assert!(manager.take_diagnostics().iter().any(|event| {
+        event.profile_id == tunnel.id && event.message.contains("OpenSSH 已确认转发")
+    }));
     verify_echo(&mut stream(ports[0]));
     manager.stop(&tunnel.id);
     assert_eq!(manager.status(&tunnel.id), "Idle");
@@ -160,6 +172,10 @@ fn openssh_data_and_lifecycle() {
     }];
     manager.start(&collision).unwrap();
     wait_status(&mut manager, &collision.id, "Failed");
+    assert!(manager.confirmed_forwards(&collision.id).is_empty());
+    assert!(manager.take_diagnostics().iter().any(|event| {
+        event.profile_id == collision.id && event.message.contains("申请转发失败")
+    }));
     collision.forwards[0].kind = ForwardKind::Remote;
     manager.start(&collision).unwrap();
     wait_status(&mut manager, &collision.id, "Failed");
@@ -172,4 +188,91 @@ fn openssh_data_and_lifecycle() {
     assert_eq!(manager.status(&second.id), "Idle");
     manager.stop_all();
     assert!(TcpStream::connect(("127.0.0.1", from_config)).is_err());
+}
+
+struct TerminalSession(Child);
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+#[ignore = "run scripts/test-rust-ssh.py with the isolated SSH fixture"]
+fn openssh_terminal_command_replays_confirmed_forwards() {
+    let dir = PathBuf::from(std::env::var_os("MYTUNNEL_SSH_FIXTURE").unwrap());
+    let read_port = |name| {
+        std::fs::read_to_string(dir.join(name))
+            .unwrap()
+            .trim()
+            .parse::<u16>()
+            .unwrap()
+    };
+    let (target, inherited) = (read_port("port"), read_port("config-port"));
+    let mut p = fixture_profile(&dir.join("replay's ssh config"), "direct");
+    let socks = available_ports(1)[0];
+    for (kind, port) in [
+        (ForwardKind::Local, 0),
+        (ForwardKind::Remote, 0),
+        (ForwardKind::Dynamic, socks),
+    ] {
+        p.forwards.push(Forward {
+            kind,
+            bind: "127.0.0.1".into(),
+            port,
+            target: "127.0.0.1".into(),
+            target_port: target,
+        });
+    }
+    let mut manager = Manager::new();
+    manager.start(&p).unwrap();
+    wait_status(&mut manager, &p.id, "Connected");
+    let local = manager.allocated_port(&p.id, 0).unwrap();
+    let remote = manager.allocated_port(&p.id, 1).unwrap();
+    let confirmed = manager.confirmed_forwards(&p.id).join("\n");
+    for port in [local, remote, socks, inherited] {
+        assert!(
+            confirmed.contains(&port.to_string()),
+            "missing confirmed port {port}: {confirmed}"
+        );
+    }
+    let mut edited = p.clone();
+    edited.host = "future-config.invalid".into();
+    let command = manager.terminal_command(&edited).unwrap();
+    assert!(!command.contains("future-config.invalid"));
+    manager.stop(&p.id);
+
+    // Execute exactly the text offered to the clipboard, including its shell quoting.
+    let mut session = TerminalSession(
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("exec {command}"))
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            session.0.try_wait().unwrap().is_none(),
+            "the copied command exited early"
+        );
+        if let Ok(mut connected) = TcpStream::connect(("127.0.0.1", local)) {
+            connected
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            verify_echo(&mut connected);
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the copied command did not bind its local port"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    verify_echo(&mut stream(remote));
+    verify_echo(&mut stream(inherited));
+    verify_socks(socks, target);
 }

@@ -102,7 +102,7 @@ impl Default for Profile {
     }
 }
 
-fn valid_host(host: &str) -> bool {
+pub(crate) fn valid_host(host: &str) -> bool {
     if host.is_empty() || host.starts_with('-') {
         return false;
     }

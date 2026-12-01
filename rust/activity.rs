@@ -1,3 +1,4 @@
+use crate::runtime::{Diagnostic, failure_reason};
 use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString, NSUserDefaults};
@@ -36,27 +37,9 @@ impl Phase {
             _ => {
                 // Only known diagnostic categories enter the log or the lock screen.
                 // An unfamiliar error may include a command, file name or secret.
-                let reason = status.strip_prefix("Failed:")?.to_ascii_lowercase();
-                let reasons = [
-                    ("host key", "主机密钥验证失败"),
-                    ("authentication", "SSH 认证失败"),
-                    ("already in use", "监听端口被占用"),
-                    ("forwarding", "端口转发失败"),
-                    ("identity", "无法使用指定的私钥"),
-                    ("configuration", "SSH 配置无效或无法读取"),
-                    ("permissions", "SSH 文件权限不满足要求"),
-                    ("hostname", "无法解析主机名"),
-                    ("network is unreachable", "网络不可达"),
-                    ("timed out", "连接超时"),
-                    ("refused", "连接被拒绝"),
-                    ("closed", "SSH 连接已关闭"),
-                ];
-                Some(Self::Failed(
-                    reasons
-                        .iter()
-                        .find_map(|(key, label)| reason.contains(key).then_some(*label))
-                        .unwrap_or("连接失败"),
-                ))
+                Some(Self::Failed(failure_reason(
+                    status.strip_prefix("Failed:")?,
+                )))
             }
         }
     }
@@ -98,16 +81,8 @@ impl Activity {
         } else {
             self.last.insert(id.to_string(), phase);
         }
-        if self.lines.len() == CAPACITY {
-            self.lines.pop_front();
-        }
         let clean_name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
-        self.lines.push_back(format!(
-            "{}  {}  {}",
-            local_time(),
-            clean_name,
-            phase.label()
-        ));
+        self.append(&clean_name, phase.label());
         if self.permission.load(Ordering::Acquire) == GRANTED
             && matches!(
                 phase,
@@ -125,6 +100,24 @@ impl Activity {
             UNUserNotificationCenter::currentNotificationCenter()
                 .addNotificationRequest_withCompletionHandler(&request, None);
         }
+    }
+
+    pub fn record_diagnostic(&mut self, event: &Diagnostic) {
+        let name = if event.name.is_empty() {
+            &event.profile_id
+        } else {
+            &event.name
+        };
+        let clean_name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
+        self.append(&clean_name, &event.message);
+    }
+
+    fn append(&mut self, name: &str, message: &str) {
+        if self.lines.len() == CAPACITY {
+            self.lines.pop_front();
+        }
+        self.lines
+            .push_back(format!("{}  {}  {}", local_time(), name, message));
     }
 
     pub fn forget(&mut self, id: &str) {
@@ -244,6 +237,21 @@ mod tests {
         a.forget("a");
         a.observe("a", "Orders", "Connected");
         assert_eq!(a.text("orders").lines().count(), 3);
+    }
+
+    #[test]
+    fn runtime_events_use_the_same_local_log_and_profile_filter() {
+        let mut activity = Activity::empty();
+        activity.observe("a", "Orders", "Connecting");
+        activity.record_diagnostic(&Diagnostic {
+            profile_id: "a".into(),
+            name: "Ord\ners".into(),
+            message: "OpenSSH 已确认转发  -D 127.0.0.1:1080".into(),
+        });
+        let filtered = activity.text("Orders");
+        assert_eq!(filtered.lines().count(), 2);
+        assert!(filtered.lines().next().unwrap().contains("127.0.0.1:1080"));
+        assert!(!activity.notifications_enabled());
     }
 
     #[test]

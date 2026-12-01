@@ -84,6 +84,22 @@ if [[ ! -x "$SRC_EXEC" ]]; then
   exit 1
 fi
 
+# 先生成全部尺寸，以便在图标转换失败时保留原应用。
+ICON_SOURCE="assets/AppIcon.png"
+if [[ ! -f "$ICON_SOURCE" ]]; then
+  echo "找不到应用图标：$ICON_SOURCE" >&2
+  exit 1
+fi
+ICON_STAGE="$(mktemp -d -t mytunnel-icon)"
+trap 'rm -rf "$ICON_STAGE"' EXIT
+ICONSET="$ICON_STAGE/AppIcon.iconset"
+mkdir "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -Z "$size" "$ICON_SOURCE" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -Z "$((size * 2))" "$ICON_SOURCE" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$ICON_STAGE/AppIcon.icns"
+
 # --- 2. clean ---
 if [[ "$DO_CLEAN" == "1" ]]; then
   echo "▶ rm -rf $DIST_DIR"
@@ -156,27 +172,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# --- 5. 生成占位 AppIcon.icns ---
-# 用系统内置的 NetworkIcon.icns 作占位，避免第一次运行看到白纸图标。
-# 找不到就跳过（Info.plist 里 CFBundleIconFile 不解析会自动回落到默认图标）。
-if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-  SEED_ICNS=""
-  for candidate in \
-    "/System/Applications/Utilities/Terminal.app/Contents/Resources/Terminal.icns" \
-    "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/NetworkIcon.icns"
-  do
-    if [[ -f "$candidate" ]]; then
-      SEED_ICNS="$candidate"
-      break
-    fi
-  done
-  if [[ -n "$SEED_ICNS" ]]; then
-    cp "$SEED_ICNS" "${RES_DIR}/AppIcon.icns"
-    echo "   AppIcon.icns 使用占位：$(basename "$SEED_ICNS")"
-  else
-    echo "   ⚠️ 未找到系统占位 icns，AppIcon 将走系统默认"
-  fi
-fi
+# --- 5. 应用图标 ---
+cp "$ICON_STAGE/AppIcon.icns" "${RES_DIR}/AppIcon.icns"
 
 # --- 6. codesign（ad-hoc 或指定身份） ---
 echo "▶ codesign"

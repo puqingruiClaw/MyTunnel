@@ -12,13 +12,15 @@ MyTunnel 是用 Rust 和 AppKit 编写的 macOS 原生 SSH 隧道管理器。它
 make app-open
 ```
 
-已有 `MyTunnel.app` 的用户可以直接打开应用。若要生成可拖入「应用程序」的安装镜像，运行 `make dmg`，产物位于 `dist/rust/`。0.1.0 已在 Apple Silicon 上验证，本地构建默认使用 ad-hoc 签名，尚未经 Apple 公证。
+已有 `MyTunnel.app` 的用户可以直接打开应用。若要生成可拖入「应用程序」的安装镜像，运行 `make dmg`，产物位于 `dist/rust/`。本地构建默认使用 ad-hoc 签名，尚未经 Apple 公证。
 
 ## 连接第一条隧道
 
 1. 在「文件 → 导入 SSH 配置」中选择可信的 SSH 配置文件，例如 `~/.ssh/config`。MyTunnel 保留别名和文件路径，连接时由 OpenSSH 读取 `Include`、`ProxyJump` 和身份配置。
 2. 已有 `LocalForward`、`RemoteForward` 或 `DynamicForward` 的主机可直接连接。若只有主机别名，点击「编辑」添加规则。例如，`L 127.0.0.1 15432 db.internal 5432` 会通过该主机把本机端口 15432 转发到数据库。
 3. 点击「连接」。对于上述示例，数据库客户端连接 `127.0.0.1:15432` 即可。关闭主窗口后，仍可从菜单栏查看状态、停止或重连。
+
+迁移已有脚本时，可在隧道详情中查看并复制等效 SSH 命令，对照 OpenSSH 已确认的转发规则，并从会话记录检查连接过程。[核对 SSH 命令和转发](docs/guides/rust-app.md#核对-ssh-命令和转发)
 
 新配置默认要求主机密钥已登记。第一次连接新主机时，应先核对指纹。密码和私钥口令保存在 macOS 登录钥匙串。详细操作见[使用指南](docs/guides/rust-app.md)。
 
