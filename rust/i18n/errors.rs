@@ -3,6 +3,18 @@ use super::Lang;
 // Model, import and SSH errors use stable strings internally. Translate only at
 // the presentation boundary so OS details and user-provided names stay intact.
 const ERRORS: &[(&str, &str)] = &[
+    (
+        "请选择 MyTunnel 正在使用的配置文件以外的位置",
+        "Choose a different file from MyTunnel's active configuration",
+    ),
+    (
+        "请选择 MyTunnel 导出的 JSON 文件",
+        "Choose a MyTunnel JSON export file",
+    ),
+    (
+        "隧道导出文件不能包含钥匙串引用",
+        "A tunnel export cannot contain Keychain references",
+    ),
     ("配置标识无效", "Invalid profile ID"),
     ("请填写配置名称", "A profile name is required"),
     (
@@ -181,6 +193,13 @@ const ERRORS: &[(&str, &str)] = &[
 ];
 
 const PREFIXES: &[(&str, &str)] = &[
+    ("导出隧道失败：", "Export tunnels: "),
+    ("读取隧道导出文件失败：", "Read tunnel export: "),
+    ("隧道导出文件格式有误：", "Invalid tunnel export: "),
+    (
+        "不支持的隧道导出格式版本：",
+        "Unsupported tunnel export version ",
+    ),
     ("无法保存语言偏好：", "Save language preference: "),
     (
         "无法保存到登录钥匙串：",

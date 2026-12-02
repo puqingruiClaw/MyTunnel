@@ -52,35 +52,44 @@ impl Manager {
         {
             return Ok(());
         }
-        profile.validate().inspect_err(|_| {
-            record(
-                &mut self.diagnostics,
-                profile,
-                Message::Label(Caption(
-                    "启动失败，连接设置无效",
-                    "Cannot start: invalid connection settings",
-                )),
-            );
-        })?;
-        let attempt = Attempt::new(profile).inspect_err(|_| {
-            record(
-                &mut self.diagnostics,
-                profile,
-                Message::Label(Caption(
-                    "启动失败，无法初始化 SSH 会话",
-                    "Cannot start the SSH session",
-                )),
-            );
-        })?;
+        let attempt = profile
+            .validate()
+            .map_err(|e| {
+                (
+                    e,
+                    Caption(
+                        "启动失败，连接设置无效",
+                        "Cannot start: invalid connection settings",
+                    ),
+                )
+            })
+            .and_then(|()| {
+                Attempt::new(profile).map_err(|e| {
+                    (
+                        e,
+                        Caption(
+                            "启动失败，无法初始化 SSH 会话",
+                            "Cannot start the SSH session",
+                        ),
+                    )
+                })
+            });
+        let (state, result) = match attempt {
+            Ok(attempt) => (State::Running(Box::new(attempt)), Ok(())),
+            Err((reason, stage)) => {
+                record(&mut self.diagnostics, profile, Message::Label(stage));
+                (State::Failed(reason.clone()), Err(reason))
+            }
+        };
         self.entries.insert(
             profile.id.clone(),
             Entry {
                 profile: profile.clone(),
                 retries: 0,
-                state: State::Running(Box::new(attempt)),
+                state,
             },
         );
-        Ok(())
+        result
     }
 
     pub fn stop(&mut self, id: &str) {
@@ -105,14 +114,10 @@ impl Manager {
         self.diagnostics.drain(..).collect()
     }
 
-    pub fn confirmed_forwards(&self, id: &str) -> Vec<String> {
+    pub(crate) fn confirmed_forwards(&self, id: &str) -> &[ConfirmedForward] {
         match self.entries.get(id).map(|entry| &entry.state) {
-            Some(State::Running(attempt)) if attempt.connected => attempt
-                .confirmed_forwards
-                .iter()
-                .map(|rule| rule.text(crate::i18n::lang()))
-                .collect(),
-            _ => Vec::new(),
+            Some(State::Running(attempt)) if attempt.connected => &attempt.confirmed_forwards,
+            _ => &[],
         }
     }
 
@@ -451,7 +456,7 @@ fn add_forward(command: &mut Command, rule: &Forward) -> Result<Option<u16>, Fai
     Ok((rule.port == 0 && listen_port != 0).then_some(listen_port))
 }
 
-fn ssh_address(host: &str) -> String {
+pub(crate) fn ssh_address(host: &str) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
     } else {
@@ -772,8 +777,8 @@ mod tests {
             ..Profile::default()
         };
         let mut manager = Manager::new();
-        assert!(manager.start(&p).is_err());
-        assert_eq!(manager.status(&p.id), "Idle");
+        let reason = manager.start(&p).unwrap_err();
+        assert_eq!(manager.status(&p.id), format!("Failed: {reason}"));
         let diagnostics = manager.take_diagnostics();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].profile_id, p.id);
@@ -783,6 +788,9 @@ mod tests {
         );
         assert!(manager.take_diagnostics().is_empty());
         assert!(manager.confirmed_forwards(&p.id).is_empty());
+        assert!(manager.active_profile(&p.id).is_none());
+        manager.stop(&p.id);
+        assert_eq!(manager.status(&p.id), "Idle");
     }
 
     #[test]

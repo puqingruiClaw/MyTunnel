@@ -228,6 +228,10 @@ impl ForwardReport {
 
 impl ConfirmedForward {
     pub fn text(&self, language: Lang) -> String {
+        self.format(language, " ")
+    }
+
+    pub(crate) fn format(&self, language: Lang, separator: &str) -> String {
         match self {
             Self::Tcp {
                 kind,
@@ -245,9 +249,10 @@ impl ConfirmedForward {
                 } else {
                     port.to_string()
                 };
-                let mut text = format!("{flag} {bind}:{port}");
+                let mut text = format!("{flag}{separator}{bind}:{port}");
                 if let Some(target) = target {
-                    text.push_str(" → ");
+                    text.push_str(separator);
+                    text.push_str("→ ");
                     text.push_str(target);
                 }
                 text

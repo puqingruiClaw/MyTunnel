@@ -2,7 +2,7 @@
 
 ## Current stage
 
-MyTunnel 0.1.2 supports live switching between Simplified Chinese and English. The app, tests, and packaging use Cargo. The Rust app can import the legacy database. [User guide](docs/guides/rust-app.md)
+MyTunnel 0.1.3 supports editable tunnel copies and JSON import and export for saved tunnels. It also supports live switching between Simplified Chinese and English and migration from the legacy database. The app, tests, and packaging use Cargo. [User guide](docs/guides/rust-app.md)
 
 Run `make test`, `make lint`, and `python3 scripts/test-rust-ssh.py` for local Rust verification.
 
@@ -16,6 +16,7 @@ The current local build targets Apple Silicon. It requires macOS 14 or later and
 
 ## Recently completed
 
+- 2026-12-02 12:57 Aligned the tunnel list and forwarding columns and added connection status dots. Added editable tunnel copies and JSON transfer for one tunnel or the full list. [Saved tunnels guide](docs/guides/rust-app.md#copy-and-transfer-saved-tunnels)
 - 2026-12-01 23:41 Localized the UI, notifications, and session log in Chinese and English. Language selections from the app or menu bar persist across restarts. Packaged the 0.1.2 Apple Silicon DMG.
 - 2026-12-01 23:28 Simplified the native tunnel editor. The General tab combines username and host and takes one forwarding rule per row. Credentials, jump hosts, and reconnection settings moved to Advanced. [Editor example](docs/guides/rust-app.md#create-your-first-tunnel)
 - 2026-12-01 22:58 Removed the legacy Swift build, test, and SwiftLint GitHub Actions workflows and their configuration.
@@ -28,6 +29,7 @@ The current local build targets Apple Silicon. It requires macOS 14 or later and
 
 ## Recent verification
 
+- 2026-12-02 13:06 Passed 34 regular tests, three live OpenSSH tests, formatting, and strict Clippy. In isolated AppKit windows, checked the three status colors, light and dark layouts, and canceling and saving a copy. Saving a copy outside the search filter selected and scrolled to the new entry in a 30-tunnel list. Native file panels exported one and all tunnels. Importing a mixed backup twice added only the new tunnel, confirmed on disk. Canceling the SSH configuration review preserved the store. The signed app bundle opened its main window and quit normally.
 - 2026-12-01 23:41 Passed 27 regular tests, three OpenSSH loopback tests, and strict lint. Five isolated AppKit launches verified language switching and preference persistence. The same TCP stream carried data during the switch, and unsaved text and its selection survived. Launched the main window from the read-only DMG and checked the signature, bilingual resources, and image checksum.
 - 2026-12-01 23:28 Checked light and dark layouts, Return to save, Escape to cancel, adding and removing multiple rules, input-error location, and preservation of existing settings in an isolated AppKit window. Entering `8282` at both ends produced the expected local forward. Four targeted tests, rustfmt, strict Clippy, and the Apple Silicon app signature check passed.
 - 2026-12-01 22:55 After retiring the old project, the Cargo build, rustfmt, strict Clippy, 24 regular tests, and three live loopback SSH tests passed from the repository root. Confirmed that all nine Docker SSH fixture paths existed and the CI files still matched the pre-retirement versions.

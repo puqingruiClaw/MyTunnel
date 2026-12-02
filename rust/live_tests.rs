@@ -247,7 +247,12 @@ fn openssh_terminal_command_replays_confirmed_forwards() {
     wait_status(&mut manager, &p.id, "Connected");
     let local = manager.allocated_port(&p.id, 0).unwrap();
     let remote = manager.allocated_port(&p.id, 1).unwrap();
-    let confirmed = manager.confirmed_forwards(&p.id).join("\n");
+    let confirmed = manager
+        .confirmed_forwards(&p.id)
+        .iter()
+        .map(|rule| rule.text(Lang::En))
+        .collect::<Vec<_>>()
+        .join("\n");
     for port in [local, remote, socks, inherited] {
         assert!(
             confirmed.contains(&port.to_string()),

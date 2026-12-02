@@ -111,15 +111,9 @@ fn surface(
     fill: &NSColor,
     border: &NSColor,
 ) -> Object<NSBox> {
-    let box_view = NSBox::initWithFrame(NSBox::alloc(parent.mtm()), frame);
-    box_view.setBoxType(NSBoxType::Custom);
-    box_view.setTitlePosition(NSTitlePosition::NoTitle);
-    box_view.setCornerRadius(radius);
+    let box_view = rounded_fill(parent, frame, radius, fill);
     box_view.setBorderWidth(1.);
     box_view.setBorderColor(border);
-    box_view.setFillColor(fill);
-    box_view.setAccessibilityElement(false);
-    add(parent, &box_view);
     box_view
 }
 
@@ -144,9 +138,22 @@ fn split_destination(address: &str) -> Result<(&str, &str), FormError> {
     Ok((user, host))
 }
 
+enum EditorMode {
+    New,
+    Edit,
+    Duplicate { needs_credential: bool },
+}
+
+fn duplicate_seed(mut source: Profile, language: Lang) -> (Profile, EditorMode) {
+    source.id = model::fresh_id();
+    source.name.push_str(language.choose(" 副本", " Copy"));
+    let needs_credential = source.credential.take().is_some();
+    (source, EditorMode::Duplicate { needs_credential })
+}
+
 pub(super) struct Editor {
     pub(super) window: Object<NSWindow>,
-    pub(super) original: Option<Profile>,
+    mode: EditorMode,
     seed: Profile,
     header: Object<NSView>,
     card: Object<NSBox>,
@@ -166,11 +173,26 @@ pub(super) struct Editor {
 
 impl Editor {
     pub(super) fn new(d: &Delegate, original: Option<Profile>) -> Self {
+        let (seed, mode) = match original {
+            Some(profile) => (profile, EditorMode::Edit),
+            None => (
+                Profile {
+                    forwards: Vec::new(),
+                    ..Profile::default()
+                },
+                EditorMode::New,
+            ),
+        };
+        Self::build(d, seed, mode)
+    }
+
+    pub(super) fn duplicate(d: &Delegate, source: Profile) -> Self {
+        let (seed, mode) = duplicate_seed(source, lang());
+        Self::build(d, seed, mode)
+    }
+
+    fn build(d: &Delegate, seed: Profile, mode: EditorMode) -> Self {
         let mtm = d.mtm();
-        let seed = original.clone().unwrap_or_else(|| Profile {
-            forwards: Vec::new(),
-            ..Profile::default()
-        });
         let window = make_window(mtm, "", WIDTH, HEADER + BASIC_HEIGHT + FOOTER);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setTitlebarAppearsTransparent(true);
@@ -266,7 +288,6 @@ impl Editor {
         let advanced = Advanced::new(&options, &seed);
 
         let error = label(&root, "", rect(23., 8., 379., 49.), 12., false);
-        error.setTextColor(Some(&NSColor::systemRedColor()));
         let cancel = action(
             &root,
             d,
@@ -292,7 +313,7 @@ impl Editor {
         window.setInitialFirstResponder(Some(&*address));
         let editor = Self {
             window,
-            original,
+            mode,
             heading,
             save,
             cancel,
@@ -314,10 +335,10 @@ impl Editor {
     }
 
     pub(super) fn relocalize(&self) {
-        let title = string(if self.original.is_some() {
-            tr("编辑隧道", "Edit Tunnel")
-        } else {
-            tr("新建隧道", "New Tunnel")
+        let title = string(match self.mode {
+            EditorMode::New => tr("新建隧道", "New Tunnel"),
+            EditorMode::Edit => tr("编辑隧道", "Edit Tunnel"),
+            EditorMode::Duplicate { .. } => tr("复制隧道", "Duplicate Tunnel"),
         });
         self.window.setTitle(&title);
         self.heading.setStringValue(&title);
@@ -347,7 +368,21 @@ impl Editor {
 
     fn update_error_text(&self) {
         if let Some(error) = self.last_error.borrow().as_ref() {
+            self.error.setTextColor(Some(&NSColor::systemRedColor()));
             self.error.setStringValue(&string(&error.text(lang())));
+        } else if matches!(
+            self.mode,
+            EditorMode::Duplicate {
+                needs_credential: true
+            }
+        ) {
+            muted(&self.error);
+            self.error.setStringValue(&string(tr(
+                "如需密码或私钥口令，请在「高级」中为副本填写。",
+                "If this copy needs a password or key passphrase, enter it under Advanced.",
+            )));
+        } else {
+            self.error.setStringValue(&string(""));
         }
     }
 
@@ -382,6 +417,10 @@ impl Editor {
 
     pub(super) fn secret(&self) -> &NSSecureTextField {
         &self.advanced.secret
+    }
+
+    pub(super) fn original(&self) -> Option<&Profile> {
+        matches!(self.mode, EditorMode::Edit).then_some(&self.seed)
     }
 
     pub(super) fn profile(&self) -> Result<Profile, String> {
@@ -426,7 +465,7 @@ impl Editor {
                 ));
             }
             p.credential = None;
-        } else if let Some(original) = &self.original
+        } else if let Some(original) = self.original()
             && original.credential.is_some()
             && (p.host != original.host
                 || p.user != original.user
@@ -452,6 +491,66 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_preserves_settings_with_independent_identity_and_credentials() {
+        let source = Profile {
+            name: "Database".into(),
+            host: "db".into(),
+            user: "alice".into(),
+            port: Some(2222),
+            identity: "~/.ssh/db".into(),
+            jump: "bastion".into(),
+            auto_start: true,
+            auto_reconnect: false,
+            max_retries: 5,
+            strict_host_key: false,
+            tags: vec!["work".into()],
+            credential: Some("saved-account".into()),
+            ..Profile::default()
+        };
+        let (copy, mode) = duplicate_seed(source.clone(), Lang::En);
+        assert!(matches!(
+            mode,
+            EditorMode::Duplicate {
+                needs_credential: true
+            }
+        ));
+        assert_ne!(copy.id, source.id);
+        assert_eq!(
+            copy,
+            Profile {
+                id: copy.id.clone(),
+                name: "Database Copy".into(),
+                credential: None,
+                ..source.clone()
+            }
+        );
+        assert!(copy.validate().is_ok());
+        assert_ne!(duplicate_seed(source, Lang::En).0.id, copy.id);
+    }
+
+    #[test]
+    fn duplicate_preserves_forwarding_from_a_trusted_ssh_config() {
+        let source = Profile {
+            name: "Dev".into(),
+            host: "dev".into(),
+            forwards: Vec::new(),
+            config_file: Some("/trusted/config".into()),
+            ..Profile::default()
+        };
+        let (copy, mode) = duplicate_seed(source.clone(), Lang::Zh);
+        assert!(matches!(
+            mode,
+            EditorMode::Duplicate {
+                needs_credential: false
+            }
+        ));
+        assert_eq!(copy.name, "Dev 副本");
+        assert_eq!(copy.config_file, source.config_file);
+        assert!(copy.forwards.is_empty());
+        assert!(copy.validate().is_ok());
+    }
 
     #[test]
     fn ssh_address_preserves_aliases_ipv6_and_usernames() {

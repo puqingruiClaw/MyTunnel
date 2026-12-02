@@ -22,6 +22,16 @@ Use **Advanced** to set the SSH port, jump hosts, private key, credentials, tags
 
 New profiles select **Require a known host key** by default. Before the first connection, verify the host fingerprint with your administrator and register it by running `ssh host-alias` in Terminal. Clearing the checkbox trusts new keys on first use. A change to a previously seen key still stops the connection.
 
+## Copy and transfer saved tunnels
+
+Select a tunnel and click **Duplicate…**. The editor opens a separate copy with the source's SSH settings, forwarding rules, tags, and startup options. Change the name or endpoints, then click **Save** to add it to the list. **Cancel** discards the draft. If both tunnels will run at once, give each a free listening port or choose automatic allocation where supported.
+
+Click **Export…** in a tunnel's details to save that tunnel as JSON. To back up the full list, choose **File → Export All Tunnels…** or click the up-arrow button above the list. The export includes tunnels hidden by the current search.
+
+Choose **File → Import Tunnels…** or click the down-arrow button and select a MyTunnel JSON export. MyTunnel adds new tunnels and skips IDs already in your list, preserving your local edits. If the file includes SSH configuration paths or tunnels that connect on launch, review the confirmation before importing.
+
+Copies and JSON exports carry settings. For tunnels that used a Keychain password or key passphrase, enter it under **Advanced** on the copy or imported tunnel. When moving between Macs, provide private keys and trusted SSH configuration files at the referenced paths.
+
 ## Forwarding rules
 
 | Type | Listen address | Destination |
@@ -48,7 +58,9 @@ To reproduce a connection in Terminal, copy the command and disconnect the app's
 
 ## Menu bar, reconnection, and diagnostics
 
-After closing the main window, you can start or stop individual tunnels from the menu bar or reopen the window. **Connect on launch** attempts a connection the next time the app starts. Search tunnels by name, host, or tag.
+The status dot turns green once OpenSSH confirms forwarding. A failed connection shows red, including the wait before an automatic retry. Disconnected tunnels and attempts in progress show gray. Select a tunnel to see its status or failure reason. Search tunnels by name, host, or tag.
+
+After closing the main window, you can start or stop individual tunnels from the menu bar or reopen the window. **Connect on launch** attempts a connection the next time the app starts.
 
 Automatic reconnection responds to interrupted SSH connections. The delay increases after consecutive failures. Set the maximum retry count to 0 to keep trying indefinitely. Stopping a tunnel manually cancels pending retries. For authentication or host-key failures, fix the cause and retry manually.
 
