@@ -22,11 +22,17 @@ Use **Advanced** to set the SSH port, jump hosts, private key, credentials, tags
 
 New profiles select **Require a known host key** by default. Before the first connection, verify the host fingerprint with your administrator and register it by running `ssh host-alias` in Terminal. Clearing the checkbox trusts new keys on first use. A change to a previously seen key still stops the connection.
 
+## Control all tunnels and read session activity
+
+Use **Enable all tunnels** above the search field to start every saved tunnel, including entries hidden by a search. If some are already running, the switch starts the rest. Switching it off stops the group and cancels pending retries. The count shows how many connections OpenSSH has confirmed. Each profile retains its own **Connect on launch** setting.
+
+Select a connected tunnel to see its first-hop TCP round-trip time, total bytes received and sent, and current transfer rates. For a direct connection the first hop is the SSH host. With a jump host it is the first TCP peer. Totals include SSH protocol overhead and start again on each connection. Rates appear after two samples. A shared proxy or another transport that macOS cannot attribute to this tunnel shows **Statistics unavailable**.
+
 ## Copy and transfer saved tunnels
 
-Select a tunnel and click **Duplicate…**. The editor opens a separate copy with the source's SSH settings, forwarding rules, tags, and startup options. Change the name or endpoints, then click **Save** to add it to the list. **Cancel** discards the draft. If both tunnels will run at once, give each a free listening port or choose automatic allocation where supported.
+Select a tunnel and choose **… → Duplicate…**. The editor opens a separate copy with the source's SSH settings, forwarding rules, tags, and startup options. Change the name or endpoints, then click **Save** to add it to the list. **Cancel** discards the draft. If both tunnels will run at once, give each a free listening port or choose automatic allocation where supported.
 
-Click **Export…** in a tunnel's details to save that tunnel as JSON. To back up the full list, choose **File → Export All Tunnels…** or click the up-arrow button above the list. The export includes tunnels hidden by the current search.
+Choose **… → Export…** in a tunnel’s details to save that tunnel as JSON. To back up the full list, choose **File → Export All Tunnels…** or click the up-arrow button above the list. The export includes tunnels hidden by the current search.
 
 Choose **File → Import Tunnels…** or click the down-arrow button and select a MyTunnel JSON export. MyTunnel adds new tunnels and skips IDs already in your list, preserving your local edits. If the file includes SSH configuration paths or tunnels that connect on launch, review the confirmation before importing.
 
@@ -50,7 +56,7 @@ If an alias already defines forwarding rules, the editor indicates that it will 
 
 ## Check the SSH command and forwarding rules
 
-Select a tunnel and click **SSH Command… → Copy Command**. Compare the `-L`, `-R`, `-D`, jump-host, and keepalive arguments with your old script. For an active tunnel, the command reflects the settings used when it started and the listen ports actually allocated by the app. Edits saved during the connection take effect the next time the tunnel starts.
+Select a tunnel and choose **… → SSH Command… → Copy Command**. Compare the `-L`, `-R`, `-D`, jump-host, and keepalive arguments with your old script. For an active tunnel, the command reflects the settings used when it started and the listen ports actually allocated by the app. Edits saved during the connection take effect the next time the tunnel starts.
 
 Imported tunnels use their original host alias and configuration file. After connecting, check **Confirmed Forwards** in the details for each listen address, port, and destination, including rules inherited through `Include`. Running the command in Terminal reads the file as it exists at that moment. A `RemoteForward` configured with port 0 requests a new port on each run.
 
@@ -64,7 +70,7 @@ After closing the main window, you can start or stop individual tunnels from the
 
 Automatic reconnection responds to interrupted SSH connections. The delay increases after consecutive failures. Set the maximum retry count to 0 to keep trying indefinitely. Stopping a tunnel manually cancels pending retries. For authentication or host-key failures, fix the cause and retry manually.
 
-Click **Session Log…** in a tunnel's details to filter by its current name. Choose **Window → Session Log…** to see all tunnels. Each entry includes a timestamp and tunnel name. Look here for authentication, forwarding requests and confirmations, the stage of a failure, and the next retry number and delay. The log retains the latest 2,000 entries in memory and clears on quit. To receive notifications, enable them in the menu and grant the macOS notification permission. Quitting the app stops all tunnels.
+Choose **… → Session Log…** in a tunnel’s details to filter by its current name. Choose **Window → Session Log…** to see all tunnels. Each entry includes a timestamp and tunnel name. Look here for authentication, forwarding requests and confirmations, the stage of a failure, and the next retry number and delay. The log retains the latest 2,000 entries in memory and clears on quit. To receive notifications, enable them in the menu and grant the macOS notification permission. Quitting the app stops all tunnels.
 
 ![Session log showing successful SSH authentication and the local listen port and destination confirmed by OpenSSH](rust-session-log.png)
 

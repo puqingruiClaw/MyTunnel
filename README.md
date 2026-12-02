@@ -24,7 +24,9 @@ Choose **MyTunnel → Language → English** or **Simplified Chinese** to switch
 
 To create a tunnel manually, enter `user@host` or an SSH alias in **SSH address**, add a forwarding rule, and save. The name defaults to the hostname. The **Advanced** tab contains the SSH port, jump hosts, private key, and reconnect settings. [Create and edit tunnels](docs/guides/rust-app.md#create-your-first-tunnel)
 
-Select a saved tunnel and click **Duplicate…** to edit a copy, or **Export…** to save that tunnel as JSON. Use the **File** menu to export all tunnels or import a saved file. [Copy and transfer saved tunnels](docs/guides/rust-app.md#copy-and-transfer-saved-tunnels)
+Use **Enable all tunnels** above the search field to connect or disconnect the full list. Select a tunnel to see its first-hop latency, live transfer rates, and session totals.
+
+Open **…** in the tunnel details and choose **Duplicate…** to edit a copy or **Export…** to save that tunnel as JSON. Use the **File** menu to export all tunnels or import a saved file. [Copy and transfer saved tunnels](docs/guides/rust-app.md#copy-and-transfer-saved-tunnels)
 
 When migrating scripts, open the tunnel details to copy the equivalent SSH command, compare the forwarding rules that OpenSSH confirmed, and inspect the connection in the session log. [Check the SSH command and forwarding rules](docs/guides/rust-app.md#check-the-ssh-command-and-forwarding-rules)
 

@@ -206,6 +206,69 @@ fn openssh_data_and_lifecycle() {
     assert!(TcpStream::connect(("127.0.0.1", from_config)).is_err());
 }
 
+#[test]
+#[ignore = "run scripts/test-rust-ssh.py with the isolated SSH fixture"]
+fn openssh_transport_statistics_exclude_forwarded_sockets() {
+    use crate::runtime::traffic::Sampler;
+    let dir = PathBuf::from(std::env::var_os("MYTUNNEL_SSH_FIXTURE").unwrap());
+    let target = std::fs::read_to_string(dir.join("port"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut manager = Manager::new();
+    let mut sampler = Sampler::default();
+    for alias in ["direct", "target"] {
+        let mut profile = fixture_profile(&dir.join("config"), alias);
+        profile.forwards = vec![Forward {
+            port: 0,
+            target: "127.0.0.1".into(),
+            target_port: target,
+            ..Forward::default()
+        }];
+        manager.start(&profile).unwrap();
+        wait_status(&mut manager, &profile.id, "Connected");
+        let flow = manager
+            .transport(&profile.id)
+            .expect("authenticated SSH transport");
+        let deadline = Instant::now() + Duration::from_secs(7);
+        let mut next_sample = |min_received| loop {
+            if let Some(sample) = sampler.read(Some(flow))
+                && sample.received >= min_received
+            {
+                break sample;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "missing traffic sample for {alias}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let baseline = next_sample(0);
+        assert!(baseline.rtt_ms.is_some());
+        let port = manager.allocated_port(&profile.id, 0).unwrap();
+        let mut client = stream(port);
+        let payload = vec![42; 64 * 1024];
+        client.write_all(&payload).unwrap();
+        let mut echo = vec![0; payload.len()];
+        client.read_exact(&mut echo).unwrap();
+        assert_eq!(payload, echo);
+        let sample = next_sample(baseline.received + payload.len() as u64);
+        for delta in [
+            sample.received - baseline.received,
+            sample.sent - baseline.sent,
+        ] {
+            assert!(
+                delta >= payload.len() as u64 && delta < 2 * payload.len() as u64,
+                "{alias}: {delta}"
+            );
+        }
+        assert!(sample.rates.is_some_and(|(rx, tx)| rx > 0. && tx > 0.));
+        manager.stop(&profile.id);
+        assert!(sampler.read(manager.transport(&profile.id)).is_none());
+    }
+}
+
 struct TerminalSession(Child);
 
 impl Drop for TerminalSession {

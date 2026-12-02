@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 mod command;
 mod diagnostics;
+pub(crate) mod traffic;
 pub use diagnostics::Diagnostic;
 pub(crate) use diagnostics::{Caption, Message, failure_reason};
 use diagnostics::{ConfirmedForward, ForwardReport, record};
@@ -118,6 +119,13 @@ impl Manager {
         match self.entries.get(id).map(|entry| &entry.state) {
             Some(State::Running(attempt)) if attempt.connected => &attempt.confirmed_forwards,
             _ => &[],
+        }
+    }
+
+    pub(crate) fn transport(&self, id: &str) -> Option<&traffic::Flow> {
+        match &self.entries.get(id)?.state {
+            State::Running(attempt) if attempt.connected => attempt.transport.as_ref(),
+            _ => None,
         }
     }
 
@@ -229,6 +237,8 @@ impl Manager {
 
 struct Attempt {
     // Drop processes before their socket directory and credential broker.
+    discovery: Option<traffic::Snapshot>,
+    transport: Option<traffic::Flow>,
     master: Process,
     forward: Option<Process>,
     socket: ControlSocket,
@@ -263,6 +273,8 @@ impl Attempt {
             broker.authorize(master.child.id());
         }
         Ok(Self {
+            discovery: None,
+            transport: None,
             master,
             forward: None,
             socket,
@@ -348,6 +360,10 @@ impl Attempt {
                 self.forward = None;
             }
         } else if self.socket.path.exists() {
+            match traffic::discover(self.master.child.id(), &mut self.discovery) {
+                std::task::Poll::Pending => return Ok(()),
+                std::task::Poll::Ready(flow) => self.transport = flow,
+            }
             // -O forward waits for a reply for every forwarding request, including
             // server-side bind failures for -R. An authenticated master alone is not ready.
             let mut command = common_command(profile, &self.socket.path);

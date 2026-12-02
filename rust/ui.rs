@@ -23,8 +23,11 @@ use activity_window::LogWindow;
 #[path = "ui_command.rs"]
 mod command_window;
 use command_window::CommandWindow;
+#[path = "ui_overview.rs"]
+mod overview;
 #[path = "ui_transfer.rs"]
 mod transfer;
+use crate::runtime::traffic::Sampler;
 use transfer::ImportSource;
 
 type Object<T> = Retained<T>;
@@ -373,6 +376,10 @@ struct Chrome {
     rows: Object<ProfileRows>,
     count: Object<NSTextField>,
     query: Object<NSSearchField>,
+    all_label: Object<NSTextField>,
+    all_switch: Object<NSSwitch>,
+    metrics: overview::Metrics,
+    more: Object<NSButton>,
     title: Object<NSTextField>,
     endpoint: Object<NSTextField>,
     state_dot: Object<NSBox>,
@@ -380,13 +387,8 @@ struct Chrome {
     rules_title: Object<NSTextField>,
     rules: Object<NSTextView>,
     rules_scroll: Object<NSScrollView>,
-    command: Object<NSButton>,
-    log: Object<NSButton>,
     primary: Object<NSButton>,
     edit: Object<NSButton>,
-    duplicate: Object<NSButton>,
-    export_selected: Object<NSButton>,
-    remove: Object<NSButton>,
     notice: Object<NSTextField>,
     status_item: Object<NSStatusItem>,
 }
@@ -394,7 +396,7 @@ struct Chrome {
 impl Chrome {
     fn new(d: &Delegate) -> Self {
         let mtm = d.mtm();
-        let window = make_window(mtm, "MyTunnel", 830., 494.);
+        let window = make_window(mtm, "MyTunnel", 852., 494.);
         let root = window.contentView().expect("window content view");
         let sidebar = NSVisualEffectView::initWithFrame(
             NSVisualEffectView::alloc(mtm),
@@ -419,15 +421,22 @@ impl Chrome {
         );
         let count = label(&sidebar, "", rect(21., 418., 207., 21.), 12., false);
         muted(&count);
+        let all_label = label(&sidebar, "", rect(21., 389., 170., 20.), 13., true);
+        let all_switch = NSSwitch::initWithFrame(NSSwitch::alloc(mtm), rect(193., 386., 42., 25.));
+        unsafe {
+            all_switch.setTarget(Some(d));
+            all_switch.setAction(Some(sel!(toggleAll:)));
+        }
+        add(&sidebar, &all_switch);
         let query = search(
             &sidebar,
             d,
             "",
             sel!(filterProfiles:),
-            rect(15., 383., 221., 25.),
+            rect(15., 350., 221., 25.),
         );
         let scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(9., 61., 235., 315.));
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(9., 61., 235., 282.));
         scroll.setDrawsBackground(false);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
@@ -452,67 +461,30 @@ impl Chrome {
             rect(128., 17., 110., 31.),
         );
 
-        let title = label(&root, "", rect(282., 432., 520., 43.), 28., true);
-        title.setMaximumNumberOfLines(1);
-        let endpoint = label(&root, "", rect(283., 397., 513., 28.), 14., false);
+        let state_dot = rounded_fill(&root, rect(282., 453., 8., 8.), 4., &status_color("Idle"));
+        let state = label(&root, "", rect(296., 446., 294., 21.), 12., true);
+        let title = label(&root, "", rect(279., 391., 545., 43.), 29., true);
+        let endpoint = label(&root, "", rect(280., 364., 544., 25.), 14., false);
+        for field in [&state, &title, &endpoint] {
+            field.setMaximumNumberOfLines(1);
+            field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        }
         muted(&endpoint);
-        let state_dot = rounded_fill(&root, rect(285., 378., 9., 9.), 4.5, &status_color("Idle"));
-        let state = label(&root, "", rect(299., 328., 498., 64.), 14., false);
-        let primary = action(
-            &root,
-            d,
-            tr("连接", "Connect"),
-            sel!(primary:),
-            rect(277., 283., 111., 34.),
-        );
-        primary.setBezelColor(Some(&NSColor::controlAccentColor()));
-        let edit = action(&root, d, "", sel!(editProfile:), rect(391., 283., 76., 34.));
-        let duplicate = action(
-            &root,
-            d,
-            "",
-            sel!(duplicateProfile:),
-            rect(470., 283., 105., 34.),
-        );
-        let export_selected = action(
-            &root,
-            d,
-            "",
-            sel!(exportSelected:),
-            rect(578., 283., 90., 34.),
-        );
-        let remove = action(
-            &root,
-            d,
-            "",
-            sel!(removeProfile:),
-            rect(671., 283., 89., 34.),
-        );
-        let rules_title = label(&root, "", rect(283., 222., 259., 26.), 15., true);
-        let command = action(
-            &root,
-            d,
-            "",
-            sel!(showCommand:),
-            rect(549., 218., 138., 31.),
-        );
-        let log = action(
-            &root,
-            d,
-            "",
-            sel!(showProfileLog:),
-            rect(690., 218., 111., 31.),
-        );
+        let primary = action(&root, d, "", sel!(primary:), rect(601., 439., 109., 32.));
+        let edit = action(&root, d, "", sel!(editProfile:), rect(713., 439., 68., 32.));
+        let more = action(&root, d, "…", sel!(showMore:), rect(786., 439., 38., 32.));
+        let metrics = overview::Metrics::new(&root);
+        let rules_title = label(&root, "", rect(280., 181., 544., 24.), 15., true);
         let rules_scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(282., 70., 515., 143.));
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(280., 53., 544., 119.));
         rules_scroll.setDrawsBackground(false);
         rules_scroll.setHasVerticalScroller(true);
         rules_scroll.setHasHorizontalScroller(true);
         rules_scroll.setAutohidesScrollers(true);
-        let rules = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0., 0., 505., 141.));
+        let rules = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0., 0., 540., 116.));
         rules.setEditable(false);
         rules.setDrawsBackground(false);
-        rules.setFont(Some(&NSFont::systemFontOfSize(14.)));
+        rules.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(12., 0.)));
         rules.setTextColor(Some(&NSColor::labelColor()));
         let max_size = NSSize::new(1_000_000., 1_000_000.);
         rules.setMinSize(rules_scroll.contentSize());
@@ -525,7 +497,7 @@ impl Chrome {
         }
         rules_scroll.setDocumentView(Some(&rules));
         add(&root, &rules_scroll);
-        let notice = label(&root, "", rect(283., 12., 517., 49.), 12., false);
+        let notice = label(&root, "", rect(280., 8., 544., 36.), 12., false);
         muted(&notice);
         let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.);
         if let Some(button) = status_item.button(mtm) {
@@ -550,6 +522,10 @@ impl Chrome {
             rows,
             count,
             query,
+            all_label,
+            all_switch,
+            metrics,
+            more,
             title,
             endpoint,
             state_dot,
@@ -557,13 +533,8 @@ impl Chrome {
             rules_title,
             rules,
             rules_scroll,
-            command,
-            log,
             primary,
             edit,
-            duplicate,
-            export_selected,
-            remove,
             notice,
             status_item,
         };
@@ -578,15 +549,22 @@ impl Chrome {
             "搜索名称、主机或标签",
             "Find by name, host or tag",
         ))));
+        let all = string(tr("启用全部隧道", "Enable all tunnels"));
+        self.all_label.setStringValue(&all);
+        self.all_switch.setAccessibilityLabel(Some(&all));
+        self.all_switch.setToolTip(Some(&string(tr(
+            "连接或断开所有已保存的隧道，含搜索隐藏项。",
+            "Connect or disconnect every saved tunnel, including hidden search results.",
+        ))));
+        self.more
+            .setAccessibilityLabel(Some(&string(tr("更多操作", "More actions"))));
+        self.more
+            .setToolTip(Some(&string(tr("更多操作", "More actions"))));
+        self.metrics.relocalize();
         for (button, title) in [
             (&self.new_tunnel, tr("新建隧道…", "New Tunnel…")),
             (&self.import_ssh, tr("导入 SSH…", "Import SSH…")),
             (&self.edit, tr("编辑…", "Edit…")),
-            (&self.duplicate, tr("创建副本…", "Duplicate…")),
-            (&self.export_selected, tr("导出…", "Export…")),
-            (&self.remove, tr("移除…", "Remove…")),
-            (&self.command, tr("SSH 命令…", "SSH Command…")),
-            (&self.log, tr("会话记录…", "Session Log…")),
         ] {
             button.setTitle(&string(title));
         }
@@ -613,6 +591,9 @@ impl Chrome {
             Lang::En if total == 1 => format!("1 tunnel · {active} connected"),
             Lang::En => format!("{total} tunnels · {active} connected"),
         };
+        self.all_switch.setEnabled(total != 0);
+        self.all_switch
+            .setState(all_enabled(statuses, state.bulk_requested) as isize);
         self.count.setStringValue(&string(&count));
         for old in self.rows.subviews().iter() {
             old.removeFromSuperview();
@@ -693,16 +674,13 @@ impl Chrome {
         let selected = state
             .selected
             .and_then(|idx| Some((state.profiles.get(idx)?, statuses.get(idx)?)));
+        self.more.setHidden(selected.is_none());
+        self.metrics.panel.setHidden(selected.is_none());
         self.edit.setHidden(selected.is_none());
-        self.duplicate.setHidden(selected.is_none());
-        self.export_selected.setHidden(selected.is_none());
         self.export_tunnels.setEnabled(total > 0);
-        self.remove.setHidden(selected.is_none());
         self.rules_title.setHidden(selected.is_none());
         self.state_dot.setHidden(selected.is_none());
         self.rules_scroll.setHidden(selected.is_none());
-        self.command.setHidden(selected.is_none());
-        self.log.setHidden(selected.is_none());
         self.notice.setStringValue(&string(&state.notice.text()));
         match selected {
             Some((p, status)) => {
@@ -719,7 +697,18 @@ impl Chrome {
                     endpoint.push_str(&format!("   ·   {}", p.tags.join(" / ")));
                 }
                 self.endpoint.setStringValue(&string(&endpoint));
-                self.state.setStringValue(&string(&status_text(status)));
+                let description = string(&status_text(status));
+                if status.starts_with("Failed: ") {
+                    self.notice.setStringValue(&description);
+                    self.state
+                        .setStringValue(&string(tr("连接失败", "Connection failed")));
+                } else {
+                    self.state.setStringValue(&description);
+                }
+                self.state.setToolTip(Some(&description));
+                self.state.setAccessibilityLabel(Some(&description));
+                self.title.setToolTip(Some(&string(&p.name)));
+                self.endpoint.setToolTip(Some(&string(&endpoint)));
                 self.state_dot.setFillColor(&status_color(status));
                 self.primary.setTitle(&string(if running(status) {
                     tr("断开连接", "Disconnect")
@@ -760,6 +749,8 @@ impl Chrome {
                 show_forward_rows(&self.rules, &lines);
             }
             None => {
+                self.title.setToolTip(None);
+                self.endpoint.setToolTip(None);
                 self.title
                     .setStringValue(&string(tr("创建第一条隧道", "Create your first tunnel")));
                 self.endpoint.setStringValue(&string(tr(
@@ -801,18 +792,28 @@ fn forward_label(f: &Forward) -> String {
 }
 
 fn show_forward_rows(view: &NSTextView, lines: &[String]) {
-    let content = string(&lines.join("\n"));
+    let header = lines.iter().any(|line| line.contains('\t')).then(|| {
+        string(tr(
+            "类型\t监听地址\t目标地址",
+            "Type\tListen address\tDestination",
+        ))
+    });
+    let mut text = lines.join("\n");
+    if let Some(header) = &header {
+        text = format!("{header}\n{text}");
+    }
+    let content = string(&text);
     if view.string().isEqualToString(&content) {
         return;
     }
-    let font = NSFont::systemFontOfSize(14.);
+    let font = NSFont::monospacedSystemFontOfSize_weight(12., 0.);
     let attributes =
         NSDictionary::from_slices(&[unsafe { NSFontAttributeName }], &[&*font as &AnyObject]);
     let listen_width = lines
         .iter()
         .filter_map(|line| line.split('\t').nth(1))
         .map(|listen| unsafe { string(listen).sizeWithAttributes(Some(&attributes)).width })
-        .fold(0., f64::max);
+        .fold(110., f64::max);
     let tabs = [68., 68. + listen_width.ceil() + 18.].map(|x| {
         NSTextTab::initWithType_location(NSTextTab::alloc(), NSTextTabType::LeftTabStopType, x)
     });
@@ -823,6 +824,26 @@ fn show_forward_rows(view: &NSTextView, lines: &[String]) {
     // Use the storage's UTF-16 range, including non-ASCII hosts and file paths.
     unsafe {
         if let Some(storage) = view.textStorage() {
+            let range = NSRange::new(0, storage.length());
+            storage.addAttribute_value_range(NSFontAttributeName, &font, range);
+            storage.addAttribute_value_range(
+                NSForegroundColorAttributeName,
+                &NSColor::labelColor(),
+                range,
+            );
+            if let Some(header) = header {
+                let range = NSRange::new(0, header.length());
+                storage.addAttribute_value_range(
+                    NSFontAttributeName,
+                    &NSFont::systemFontOfSize_weight(11., 0.2),
+                    range,
+                );
+                storage.addAttribute_value_range(
+                    NSForegroundColorAttributeName,
+                    &NSColor::secondaryLabelColor(),
+                    range,
+                );
+            }
             storage.addAttribute_value_range(
                 NSParagraphStyleAttributeName,
                 &style,
@@ -831,6 +852,13 @@ fn show_forward_rows(view: &NSTextView, lines: &[String]) {
         }
     }
     view.sizeToFit();
+}
+
+fn all_enabled(statuses: &[String], requested: bool) -> bool {
+    statuses.iter().any(|s| running(s))
+        && statuses
+            .iter()
+            .all(|s| running(s) || requested && s.starts_with("Failed:"))
 }
 
 fn running(status: &str) -> bool {
@@ -863,6 +891,8 @@ struct Workspace {
     manager: Manager,
     selected: Option<usize>,
     statuses: Vec<String>,
+    bulk_requested: bool,
+    sampler: Sampler,
     notice: Notice,
 }
 
@@ -1020,13 +1050,35 @@ define_class!(
         fn show_main(&self, _: &AnyObject) { self.show(); }
         #[unsafe(method(chooseProfile:))]
         fn choose_profile(&self, sender: &NSButton) {
-            self.ivars().workspace.borrow_mut().selected = usize::try_from(sender.tag()).ok();
+            let mut state = self.ivars().workspace.borrow_mut();
+            state.selected = usize::try_from(sender.tag()).ok();
+            state.notice = Notice::None;
+            drop(state);
             self.refresh(true);
         }
         #[unsafe(method(primary:))]
         fn primary(&self, _: &AnyObject) {
             let idx = self.ivars().workspace.borrow().selected;
             if let Some(idx) = idx { self.toggle(idx); } else { self.edit(None); }
+        }
+        #[unsafe(method(showMore:))]
+        fn show_more(&self, button: &NSButton) { overview::more_menu(self, button); }
+
+        #[unsafe(method(toggleAll:))]
+        fn toggle_all(&self, switch: &NSSwitch) {
+            let mut state = self.ivars().workspace.borrow_mut();
+            state.bulk_requested = switch.state() != 0;
+            state.notice = Notice::None;
+            if state.bulk_requested {
+                let Workspace { manager, profiles, notice, .. } = &mut *state;
+                for profile in profiles {
+                    if let Err(error) = manager.start(profile) { *notice = Notice::Error(error); }
+                }
+            } else {
+                state.manager.stop_all();
+            }
+            drop(state);
+            self.refresh(true);
         }
         #[unsafe(method(toggleFromMenu:))]
         fn toggle_from_menu(&self, item: &NSMenuItem) {
@@ -1168,6 +1220,31 @@ impl Delegate {
                 log.render(&state.activity);
             }
         }
+        let Workspace {
+            selected,
+            profiles,
+            manager,
+            sampler,
+            statuses,
+            ..
+        } = &mut *state;
+        let selection = selected
+            .and_then(|i| Some((profiles.get(i)?, statuses.get(i)?)))
+            .filter(|_| chrome.window.isVisible() && !chrome.window.isMiniaturized());
+        let flow = selection.and_then(|(p, _)| manager.transport(&p.id));
+        let sample = sampler.read(flow);
+        if let Some((_, status)) = selection {
+            let caption = if status != "Connected" {
+                tr("当前未连接", "Offline")
+            } else if flow.is_none() || sampler.unavailable {
+                tr("暂无统计数据", "Statistics unavailable")
+            } else if sample.is_none() {
+                tr("正在采样…", "Sampling…")
+            } else {
+                tr("本次连接", "This connection")
+            };
+            chrome.metrics.draw(sample, caption);
+        }
     }
 
     fn notice(&self, message: Notice) {
@@ -1203,6 +1280,7 @@ impl Delegate {
         let Some(profile) = state.profiles.get(idx).cloned() else {
             return;
         };
+        state.bulk_requested = false;
         if running(&state.manager.status(&profile.id)) {
             state.manager.stop(&profile.id);
             state.notice = Notice::None;
@@ -1350,6 +1428,8 @@ pub fn run() -> Result<(), String> {
             selected,
             manager: Manager::new(),
             statuses: vec![],
+            bulk_requested: false,
+            sampler: Sampler::default(),
             notice: Notice::None,
         }),
         chrome: OnceCell::new(),
@@ -1367,6 +1447,23 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod profile_display_tests {
     use super::*;
+
+    #[test]
+    fn all_switch_tracks_mixed_connections_and_batch_failures() {
+        let partial = ["Connected".into(), "Idle".into()];
+        assert!(!all_enabled(&[], true));
+        assert!(!all_enabled(&partial, false));
+        assert!(!all_enabled(&partial, true));
+        assert!(all_enabled(
+            &["Connecting".into(), "Reconnecting".into()],
+            false
+        ));
+        assert!(all_enabled(
+            &["Connected".into(), "Failed: refused".into()],
+            true
+        ));
+        assert!(!all_enabled(&["Failed: refused".into()], true));
+    }
 
     #[test]
     fn status_dot_turns_green_only_after_confirmation() {
