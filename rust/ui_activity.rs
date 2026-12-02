@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 
 pub(super) struct LogWindow {
     pub(super) window: Object<NSWindow>,
@@ -9,12 +10,12 @@ pub(super) struct LogWindow {
 impl LogWindow {
     pub(super) fn new(delegate: &Delegate) -> Self {
         let mtm = delegate.mtm();
-        let window = make_window(mtm, "会话记录", 640., 380.);
+        let window = make_window(mtm, "", 640., 380.);
         let content = window.contentView().expect("window content view");
         let query = search(
             &content,
             delegate,
-            "筛选隧道或状态",
+            "",
             sel!(filterLog:),
             rect(18., 332., 604., 27.),
         );
@@ -30,11 +31,20 @@ impl LogWindow {
         events.setVerticallyResizable(true);
         scroll.setDocumentView(Some(&events));
         add(&content, &scroll);
-        Self {
+        let log = Self {
             window,
             query,
             events,
-        }
+        };
+        log.relocalize();
+        log
+    }
+
+    pub(super) fn relocalize(&self) {
+        self.window.setTitle(&string(tr("会话记录", "Session Log")));
+        let hint = string(tr("筛选隧道或状态", "Filter by tunnel or status"));
+        self.query.setPlaceholderString(Some(&hint));
+        self.query.setAccessibilityLabel(Some(&hint));
     }
 
     pub(super) fn set_query(&self, query: &str) {
@@ -47,9 +57,12 @@ impl LogWindow {
         let display = if !text.is_empty() {
             &text
         } else if query.trim().is_empty() {
-            "本次启动暂无连接记录"
+            tr(
+                "本次启动暂无连接记录",
+                "No connections recorded this session",
+            )
         } else {
-            "无匹配的连接记录"
+            tr("无匹配的连接记录", "No matching connection records")
         };
         if self.events.string().to_string() != display {
             self.events.setString(&string(display));

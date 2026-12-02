@@ -3,16 +3,18 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod import;
+mod transfer;
 pub use import::{import_legacy, import_ssh_config};
+pub use transfer::read_tunnel_export;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn fresh_id() -> String {
+pub(crate) fn fresh_id() -> String {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -67,6 +69,7 @@ pub struct Profile {
     pub auto_reconnect: bool,
     pub auto_start: bool,
     pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
     #[serde(default)]
     pub config_file: Option<String>,
@@ -129,7 +132,7 @@ pub(crate) fn valid_host(host: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
 }
 
-fn valid_user(user: &str) -> bool {
+pub(crate) fn valid_user(user: &str) -> bool {
     !user.starts_with('-')
         && !user.is_empty()
         && user.bytes().all(|c| {
@@ -137,7 +140,7 @@ fn valid_user(user: &str) -> bool {
         })
 }
 
-fn valid_jump(hop: &str) -> bool {
+pub(crate) fn valid_jump(hop: &str) -> bool {
     let hostport = match hop.rsplit_once('@') {
         Some((user, hp)) if valid_user(user) && !user.contains('@') => hp,
         Some(_) => return false,
@@ -229,6 +232,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn directory(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn open() -> Result<Self, String> {
         let dir = match std::env::var_os("MYTUNNEL_DATA_DIR") {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),
@@ -300,27 +307,34 @@ impl Store {
         if &self.read()? != expected {
             return Err("Profiles changed on disk. Reload before saving.".into());
         }
-        let tmp = self.dir.join(format!(".profiles-{}.tmp", fresh_id()));
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        let write = output
-            .write_all(&data)
-            .and_then(|()| output.sync_all())
-            .and_then(|()| fs::rename(&tmp, self.dir.join("profiles.json")));
-        if let Err(e) = write {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("Save profiles: {e}"));
-        }
+        write_private_atomic(&self.dir.join("profiles.json"), &data)
+            .map_err(|e| format!("Save profiles: {e}"))?;
         self.observed = Some(Some(data));
-        // The rename has committed. A caller may roll back newly stored credentials
-        // on Err, so a directory flush cannot turn this visible commit into failure.
-        let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
         Ok(())
     }
+}
+
+fn write_private_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!(".mytunnel-{}.tmp", fresh_id()));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let write = output
+        .write_all(data)
+        .and_then(|()| output.sync_all())
+        .and_then(|()| fs::rename(&tmp, path));
+    if let Err(error) = write {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    // The rename has committed. A caller may roll back newly stored credentials
+    // on Err, so a directory flush cannot turn this visible commit into failure.
+    if let Some(dir) = path.parent() {
+        let _ = File::open(dir).and_then(|dir| dir.sync_all());
+    }
+    Ok(())
 }
 
 fn validate_profiles(profiles: &[Profile]) -> Result<(), String> {

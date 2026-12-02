@@ -1,32 +1,99 @@
 use super::*;
+use crate::i18n::{self, Lang, lang, tr};
+use std::ops::Deref;
+
+#[path = "ui_editor_advanced.rs"]
+mod advanced;
+#[path = "ui_editor_rules.rs"]
+mod rules;
+
+use advanced::Advanced;
+use rules::RuleList;
+
+const WIDTH: f64 = 628.;
+const CARD_WIDTH: f64 = 588.;
+const FOOTER: f64 = 68.;
+const HEADER: f64 = 68.;
+const BASIC_HEIGHT: f64 = 254.;
+const ADVANCED_HEIGHT: f64 = 350.;
+
+type TextPair = (&'static str, &'static str);
+
+struct FormField {
+    input: Object<NSTextField>,
+    caption: Object<NSTextField>,
+    title: TextPair,
+    hint: TextPair,
+}
+
+impl FormField {
+    fn relocalize(&self) {
+        let title = string(tr(self.title.0, self.title.1));
+        self.caption.setStringValue(&title);
+        self.input.setAccessibilityLabel(Some(&title));
+        self.input
+            .setPlaceholderString(Some(&string(tr(self.hint.0, self.hint.1))));
+    }
+}
+
+impl Deref for FormField {
+    type Target = NSTextField;
+
+    fn deref(&self) -> &Self::Target {
+        &self.input
+    }
+}
 
 fn field(
     parent: &NSView,
-    name: &str,
+    title: TextPair,
     value: &str,
-    hint: &str,
+    hint: TextPair,
     x: f64,
     y: f64,
     width: f64,
-) -> Object<NSTextField> {
-    muted(&label(
-        parent,
-        name,
-        rect(x, y + 27., width, 18.),
-        12.,
-        false,
-    ));
-    let field = NSTextField::textFieldWithString(&string(value), parent.mtm());
-    field.setFrame(rect(x, y, width, 24.));
-    field.setPlaceholderString(Some(&string(hint)));
-    add(parent, &field);
-    field
+) -> FormField {
+    let caption = label(parent, "", rect(x, y + 29., width, 18.), 12., true);
+    muted(&caption);
+    let input = NSTextField::textFieldWithString(&string(value), parent.mtm());
+    input.setFrame(rect(x, y, width, 26.));
+    add(parent, &input);
+    FormField {
+        input,
+        caption,
+        title,
+        hint,
+    }
 }
 
-fn checkbox(parent: &NSView, title: &str, on: bool, frame: NSRect) -> Object<NSButton> {
-    let button = unsafe {
-        NSButton::checkboxWithTitle_target_action(&string(title), None, None, parent.mtm())
-    };
+#[derive(Debug, Clone)]
+enum FormError {
+    Validation { zh: String, en: String },
+    External(String),
+}
+
+impl FormError {
+    fn validation(zh: impl Into<String>, en: impl Into<String>) -> Self {
+        Self::Validation {
+            zh: zh.into(),
+            en: en.into(),
+        }
+    }
+
+    fn text(&self, language: Lang) -> String {
+        match self {
+            Self::Validation { zh, en } => match language {
+                Lang::Zh => zh.clone(),
+                Lang::En => en.clone(),
+            },
+            Self::External(message) => i18n::error_text(message, language),
+        }
+    }
+}
+
+fn checkbox(parent: &NSView, on: bool, frame: NSRect) -> Object<NSButton> {
+    let button =
+        unsafe { NSButton::checkboxWithTitle_target_action(&string(""), None, None, parent.mtm()) };
     button.setState(if on { 1 } else { 0 });
     button.setFrame(frame);
     add(parent, &button);
@@ -37,291 +104,369 @@ fn text(f: &NSTextField) -> String {
     f.stringValue().to_string().trim().to_owned()
 }
 
+fn surface(
+    parent: &NSView,
+    frame: NSRect,
+    radius: f64,
+    fill: &NSColor,
+    border: &NSColor,
+) -> Object<NSBox> {
+    let box_view = rounded_fill(parent, frame, radius, fill);
+    box_view.setBorderWidth(1.);
+    box_view.setBorderColor(border);
+    box_view
+}
+
+fn split_destination(address: &str) -> Result<(&str, &str), FormError> {
+    let address = address.trim();
+    let (user, host) = match address.rsplit_once('@') {
+        Some((user, host)) if model::valid_user(user) => (user, host),
+        Some(_) => {
+            return Err(FormError::validation(
+                "SSH 用户名无效。请填写 用户@主机，或只填主机。",
+                "Invalid SSH username. Enter user@host or a host name.",
+            ));
+        }
+        None => ("", address),
+    };
+    if !model::valid_host(host) {
+        return Err(FormError::validation(
+            "请填写有效的 SSH 主机名、IP 地址或配置别名。端口可在高级设置中填写。",
+            "Enter an SSH host, IP address or alias. Set the port under Advanced.",
+        ));
+    }
+    Ok((user, host))
+}
+
+enum EditorMode {
+    New,
+    Edit,
+    Duplicate { needs_credential: bool },
+}
+
+fn duplicate_seed(mut source: Profile, language: Lang) -> (Profile, EditorMode) {
+    source.id = model::fresh_id();
+    source.name.push_str(language.choose(" 副本", " Copy"));
+    let needs_credential = source.credential.take().is_some();
+    (source, EditorMode::Duplicate { needs_credential })
+}
+
 pub(super) struct Editor {
     pub(super) window: Object<NSWindow>,
-    pub(super) original: Option<Profile>,
+    mode: EditorMode,
     seed: Profile,
-    name: Object<NSTextField>,
-    host: Object<NSTextField>,
-    user: Object<NSTextField>,
-    port: Object<NSTextField>,
-    identity: Object<NSTextField>,
-    jump: Object<NSTextField>,
-    tags: Object<NSTextField>,
-    pub(super) secret: Object<NSSecureTextField>,
-    clear_secret: Object<NSButton>,
-    rules: Object<NSTextView>,
-    kind: Object<NSPopUpButton>,
-    reconnect: Object<NSButton>,
-    autostart: Object<NSButton>,
-    strict: Object<NSButton>,
-    retries: Object<NSTextField>,
-    pub(super) error: Object<NSTextField>,
+    header: Object<NSView>,
+    card: Object<NSBox>,
+    pages: Object<NSSegmentedControl>,
+    basic: Object<NSView>,
+    options: Object<NSView>,
+    heading: Object<NSTextField>,
+    cancel: Object<NSButton>,
+    save: Object<NSButton>,
+    address: FormField,
+    name: FormField,
+    pub(super) rules: RuleList,
+    advanced: Advanced,
+    error: Object<NSTextField>,
+    last_error: RefCell<Option<FormError>>,
 }
 
 impl Editor {
     pub(super) fn new(d: &Delegate, original: Option<Profile>) -> Self {
-        let mtm = d.mtm();
-        let seed = original.clone().unwrap_or_default();
-        let title = if original.is_some() {
-            "编辑隧道"
-        } else {
-            "新建隧道"
+        let (seed, mode) = match original {
+            Some(profile) => (profile, EditorMode::Edit),
+            None => (
+                Profile {
+                    forwards: Vec::new(),
+                    ..Profile::default()
+                },
+                EditorMode::New,
+            ),
         };
-        let window = make_window(mtm, title, 660., 596.);
-        let root = window.contentView().expect("window content view");
-        let name = field(
-            &root,
-            "名称",
-            &seed.name,
-            "例如：开发数据库",
-            25.,
-            537.,
-            220.,
-        );
-        let host = field(
-            &root,
-            "SSH 主机或配置别名",
-            &seed.host,
-            "bastion.example.com",
-            263.,
-            537.,
-            270.,
-        );
-        let port = field(
-            &root,
-            "SSH 端口",
-            &seed.port.map(|p| p.to_string()).unwrap_or_default(),
-            "默认",
-            550.,
-            537.,
-            83.,
-        );
-        let user = field(
-            &root,
-            "SSH 用户",
-            &seed.user,
-            "使用 SSH 配置",
-            25.,
-            479.,
-            220.,
-        );
-        let jump = field(
-            &root,
-            "跳板链（可选）",
-            &seed.jump,
-            "jump1,jump2",
-            263.,
-            479.,
-            370.,
-        );
-        let identity = field(
-            &root,
-            "私钥路径（可选）",
-            &seed.identity,
-            "~/.ssh/id_ed25519",
-            25.,
-            421.,
-            315.,
-        );
-        muted(&label(
-            &root,
-            "密码或私钥口令",
-            rect(357., 449., 146., 18.),
-            12.,
-            false,
-        ));
-        let clear_secret = checkbox(&root, "解除凭据引用", false, rect(510., 447., 126., 22.));
-        clear_secret.setHidden(seed.credential.is_none());
-        let secret = NSSecureTextField::initWithFrame(
-            NSSecureTextField::alloc(mtm),
-            rect(357., 421., 276., 24.),
-        );
-        secret.setPlaceholderString(Some(&string(if seed.credential.is_some() {
-            "已保存 · 留空沿用"
-        } else {
-            "可留空，使用 SSH agent 或密钥"
-        })));
-        add(&root, &secret);
+        Self::build(d, seed, mode)
+    }
 
-        label(&root, "转发规则", rect(25., 373., 160., 24.), 16., true);
-        let kind = NSPopUpButton::initWithFrame_pullsDown(
-            NSPopUpButton::alloc(mtm),
-            rect(322., 372., 172., 29.),
-            false,
+    pub(super) fn duplicate(d: &Delegate, source: Profile) -> Self {
+        let (seed, mode) = duplicate_seed(source, lang());
+        Self::build(d, seed, mode)
+    }
+
+    fn build(d: &Delegate, seed: Profile, mode: EditorMode) -> Self {
+        let mtm = d.mtm();
+        let window = make_window(mtm, "", WIDTH, HEADER + BASIC_HEIGHT + FOOTER);
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setTitlebarAppearsTransparent(true);
+        let root = window.contentView().expect("editor content view");
+        let header = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            rect(0., FOOTER + BASIC_HEIGHT, WIDTH, HEADER),
         );
-        for title in ["本地转发（L）", "远程转发（R）", "动态转发（D）"] {
-            kind.addItemWithTitle(&string(title));
+        add(&root, &header);
+
+        let ink = NSColor::colorWithSRGBRed_green_blue_alpha(0.10, 0.20, 0.22, 1.);
+        surface(&header, rect(24., 16., 38., 38.), 11., &ink, &ink);
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &string("arrow.left.arrow.right"),
+            None,
+        ) {
+            let symbol = NSImageView::imageViewWithImage(&image, mtm);
+            symbol.setFrame(rect(31., 23., 24., 24.));
+            symbol.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+            symbol.setContentTintColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+                0.67, 0.91, 0.85, 1.,
+            )));
+            symbol.setAccessibilityElement(false);
+            add(&header, &symbol);
         }
-        add(&root, &kind);
-        action(
-            &root,
-            d,
-            "插入规则",
-            sel!(addRule:),
-            rect(503., 371., 134., 30.),
-        );
-        muted(&label(
-            &root,
-            "每行：类型  监听地址  端口  目标主机  端口。动态转发只填前三项。",
-            rect(25., 344., 606., 21.),
-            12.,
-            false,
-        ));
-        let scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(25., 246., 608., 94.));
-        scroll.setHasVerticalScroller(true);
-        scroll.setAutohidesScrollers(true);
-        scroll.setBorderType(NSBorderType::BezelBorder);
-        let rules = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0., 0., 588., 90.));
-        rules.setRichText(false);
-        rules.setAllowsUndo(true);
-        rules.setAutomaticQuoteSubstitutionEnabled(false);
-        rules.setAutomaticDashSubstitutionEnabled(false);
-        rules.setVerticallyResizable(true);
-        rules.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(13., 0.)));
-        rules.setTextContainerInset(NSSize::new(5., 5.));
-        let lines = seed
-            .forwards
-            .iter()
-            .map(format_rule)
-            .collect::<Vec<_>>()
-            .join("\n");
-        rules.setString(&string(&lines));
-        scroll.setDocumentView(Some(&rules));
-        add(&root, &scroll);
+        let heading = label(&header, "", rect(75., 17., 240., 34.), 24., true);
+        let segments = objc2_foundation::NSArray::from_retained_slice(&[string(""), string("")]);
+        let pages = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &segments,
+                NSSegmentSwitchTracking::SelectOne,
+                Some(d),
+                Some(sel!(editorPage:)),
+                mtm,
+            )
+        };
+        pages.setFrame(rect(WIDTH - 200., 20., 178., 28.));
+        pages.setWidth_forSegment(84., 0);
+        pages.setWidth_forSegment(84., 1);
+        pages.setSelectedSegment(0);
+        add(&header, &pages);
 
-        let tags = field(
+        let card_frame = rect(20., FOOTER, CARD_WIDTH, BASIC_HEIGHT);
+        let card = surface(
             &root,
-            "标签（逗号分隔）",
-            &seed.tags.join(", "),
-            "开发，数据库",
-            25.,
-            185.,
-            365.,
+            card_frame,
+            13.,
+            &NSColor::controlBackgroundColor(),
+            &NSColor::separatorColor(),
         );
-        let retries = field(
-            &root,
-            "最大重试次数（0 为无限）",
-            &seed.max_retries.to_string(),
-            "0",
-            407.,
-            185.,
-            226.,
+        let basic = NSView::initWithFrame(NSView::alloc(mtm), card_frame);
+        let options = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            rect(20., FOOTER, CARD_WIDTH, ADVANCED_HEIGHT),
         );
-        let reconnect = checkbox(
-            &root,
-            "断线自动重连",
-            seed.auto_reconnect,
-            rect(23., 141., 175., 25.),
+        options.setHidden(true);
+        add(&root, &basic);
+        add(&root, &options);
+
+        let destination = if seed.user.is_empty() {
+            seed.host.clone()
+        } else {
+            format!("{}@{}", seed.user, seed.host)
+        };
+        let address = field(
+            &basic,
+            ("SSH 地址", "SSH address"),
+            &destination,
+            ("用户名@主机 或 SSH 别名", "user@host or SSH alias"),
+            24.,
+            190.,
+            300.,
         );
-        let autostart = checkbox(
-            &root,
-            "打开应用时连接",
-            seed.auto_start,
-            rect(218., 141., 177., 25.),
+        let name = field(
+            &basic,
+            ("名称（可选）", "Name (optional)"),
+            &seed.name,
+            ("默认使用主机名", "Defaults to host name"),
+            342.,
+            190.,
+            222.,
         );
-        let strict = checkbox(
-            &root,
-            "只连接已登记密钥的主机",
-            seed.strict_host_key,
-            rect(405., 141., 236., 25.),
+        let divider = NSBox::initWithFrame(NSBox::alloc(mtm), rect(24., 170., 540., 1.));
+        divider.setBoxType(NSBoxType::Separator);
+        add(&basic, &divider);
+        let rules = RuleList::new(
+            &basic,
+            d,
+            rect(24., 12., 540., 150.),
+            &seed.forwards,
+            seed.config_file.is_some(),
         );
-        let source = seed.config_file.as_deref().unwrap_or("~/.ssh/config");
-        let source_label = label(
-            &root,
-            &format!("SSH 配置  {source}"),
-            rect(25., 93., 606., 35.),
-            12.,
-            false,
-        );
-        muted(&source_label);
-        let error = label(&root, "", rect(25., 14., 387., 62.), 12., false);
-        error.setTextColor(Some(&NSColor::systemRedColor()));
-        action(
+        let advanced = Advanced::new(&options, &seed);
+
+        let error = label(&root, "", rect(23., 8., 379., 49.), 12., false);
+        let cancel = action(
             &root,
             d,
-            "取消",
+            "",
             sel!(cancelEditor:),
-            rect(420., 22., 94., 33.),
+            rect(WIDTH - 218., 15., 88., 34.),
         );
+        cancel.setKeyEquivalent(&string("\x1b"));
         let save = action(
             &root,
             d,
-            "保存",
+            "",
             sel!(saveEditor:),
-            rect(523., 22., 113., 33.),
+            rect(WIDTH - 126., 15., 106., 34.),
         );
         save.setBezelColor(Some(&NSColor::controlAccentColor()));
-        window.setInitialFirstResponder(Some(&name));
-        Self {
+        save.setKeyEquivalent(&string("\r"));
+        window.setDefaultButtonCell(
+            save.cell()
+                .as_deref()
+                .and_then(|cell| cell.downcast_ref::<NSButtonCell>()),
+        );
+        window.setInitialFirstResponder(Some(&*address));
+        let editor = Self {
             window,
-            original,
+            mode,
+            heading,
+            save,
+            cancel,
             seed,
+            header,
+            card,
+            pages,
+            basic,
+            options,
+            address,
             name,
-            host,
-            user,
-            port,
-            identity,
-            jump,
-            tags,
-            secret,
-            clear_secret,
             rules,
-            kind,
-            reconnect,
-            autostart,
-            strict,
-            retries,
+            advanced,
             error,
+            last_error: RefCell::default(),
+        };
+        editor.relocalize();
+        editor
+    }
+
+    pub(super) fn relocalize(&self) {
+        let title = string(match self.mode {
+            EditorMode::New => tr("新建隧道", "New Tunnel"),
+            EditorMode::Edit => tr("编辑隧道", "Edit Tunnel"),
+            EditorMode::Duplicate { .. } => tr("复制隧道", "Duplicate Tunnel"),
+        });
+        self.window.setTitle(&title);
+        self.heading.setStringValue(&title);
+        self.pages
+            .setLabel_forSegment(&string(tr("常规", "General")), 0);
+        self.pages
+            .setLabel_forSegment(&string(tr("高级", "Advanced")), 1);
+        self.pages
+            .setAccessibilityLabel(Some(&string(tr("编辑器设置页", "Editor settings"))));
+        self.cancel.setTitle(&string(tr("取消", "Cancel")));
+        self.save.setTitle(&string(tr("保存", "Save")));
+        self.address.relocalize();
+        self.name.relocalize();
+        self.advanced.relocalize(&self.seed);
+        self.rules.relocalize();
+        self.update_error_text();
+    }
+
+    pub(super) fn show_error(&self, message: &str) {
+        let mut error = self.last_error.borrow_mut();
+        if error.is_none() {
+            *error = Some(FormError::External(message.to_owned()));
+        }
+        drop(error);
+        self.update_error_text();
+    }
+
+    fn update_error_text(&self) {
+        if let Some(error) = self.last_error.borrow().as_ref() {
+            self.error.setTextColor(Some(&NSColor::systemRedColor()));
+            self.error.setStringValue(&string(&error.text(lang())));
+        } else if matches!(
+            self.mode,
+            EditorMode::Duplicate {
+                needs_credential: true
+            }
+        ) {
+            muted(&self.error);
+            self.error.setStringValue(&string(tr(
+                "如需密码或私钥口令，请在「高级」中为副本填写。",
+                "If this copy needs a password or key passphrase, enter it under Advanced.",
+            )));
+        } else {
+            self.error.setStringValue(&string(""));
         }
     }
 
-    pub(super) fn add_rule(&self) {
-        let sample = match self.kind.indexOfSelectedItem() {
-            1 => "R 127.0.0.1 18080 127.0.0.1 8080",
-            2 => "D 127.0.0.1 1080",
-            _ => "L 127.0.0.1 15432 localhost 5432",
+    pub(super) fn show_advanced(&self, advanced: bool) {
+        if self.basic.isHidden() == advanced {
+            return;
+        }
+        self.window.makeFirstResponder(Some(&self.pages));
+        self.pages.setSelectedSegment(if advanced { 1 } else { 0 });
+        let height = if advanced {
+            ADVANCED_HEIGHT
+        } else {
+            BASIC_HEIGHT
         };
-        let old = self.rules.string().to_string();
-        let separator = if old.trim().is_empty() { "" } else { "\n" };
-        self.rules
-            .setString(&string(&format!("{}{separator}{sample}", old.trim_end())));
-        self.window.makeFirstResponder(Some(&self.rules));
+        let old = self.window.frame();
+        let mut frame =
+            self.window
+                .frameRectForContentRect(rect(0., 0., WIDTH, HEADER + height + FOOTER));
+        frame.origin = NSPoint::new(
+            old.origin.x,
+            old.origin.y + old.size.height - frame.size.height,
+        );
+        self.window.setFrame_display(frame, false);
+        self.header
+            .setFrameOrigin(NSPoint::new(0., FOOTER + height));
+        self.card.setFrame(rect(20., FOOTER, CARD_WIDTH, height));
+        self.basic.setHidden(advanced);
+        self.options.setHidden(!advanced);
+        self.window.recalculateKeyViewLoop();
+        self.window.displayIfNeeded();
+    }
+
+    pub(super) fn secret(&self) -> &NSSecureTextField {
+        &self.advanced.secret
+    }
+
+    pub(super) fn original(&self) -> Option<&Profile> {
+        matches!(self.mode, EditorMode::Edit).then_some(&self.seed)
     }
 
     pub(super) fn profile(&self) -> Result<Profile, String> {
+        let result = self.read_profile();
+        *self.last_error.borrow_mut() = result.as_ref().err().cloned();
+        result.map_err(|error| error.text(lang()))
+    }
+
+    fn read_profile(&self) -> Result<Profile, FormError> {
+        let address = text(&self.address);
+        let (user, host) =
+            split_destination(&address).inspect_err(|_| self.show_advanced(false))?;
         let mut p = self.seed.clone();
-        p.name = text(&self.name);
-        p.host = text(&self.host);
-        p.user = text(&self.user);
-        let port = text(&self.port);
-        p.port = if port.is_empty() {
-            None
-        } else {
-            Some(port.parse().map_err(|_| "SSH 端口应为 1 至 65535 的整数")?)
-        };
-        p.identity = text(&self.identity);
-        p.jump = text(&self.jump);
-        p.tags = text(&self.tags)
-            .split([',', '，'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        p.forwards = parse_rules(&self.rules.string().to_string())?;
-        p.auto_reconnect = self.reconnect.state() == 1;
-        p.auto_start = self.autostart.state() == 1;
-        p.strict_host_key = self.strict.state() == 1;
-        p.max_retries = text(&self.retries)
-            .parse()
-            .map_err(|_| "最大重试次数应为非负整数")?;
-        if self.clear_secret.state() == 1 {
-            if !self.secret.stringValue().is_empty() {
-                return Err("请先取消解除凭据引用，再输入新密码。".into());
+        p.user = user.into();
+        p.host = host.into();
+        let name = self.name.stringValue().to_string();
+        if name.trim().is_empty() {
+            p.name = p.host.clone();
+        } else if name != p.name {
+            p.name = name.trim().into();
+        }
+        if p.name.chars().any(char::is_control) {
+            self.show_advanced(false);
+            return Err(FormError::validation(
+                "名称不能包含换行或制表符。",
+                "The name cannot contain tabs or line breaks.",
+            ));
+        }
+        p.forwards = self
+            .rules
+            .forwards()
+            .inspect_err(|_| self.show_advanced(false))?;
+        self.advanced
+            .apply(&mut p)
+            .inspect_err(|_| self.show_advanced(true))?;
+        if self.advanced.clear_secret.state() == 1 {
+            if !self.secret().stringValue().is_empty() {
+                self.show_advanced(true);
+                return Err(FormError::validation(
+                    "请先取消解除凭据引用，再输入新密码。",
+                    "Deselect “Unlink saved credential” before entering a new password.",
+                ));
             }
             p.credential = None;
-        } else if let Some(original) = &self.original
+        } else if let Some(original) = self.original()
+            && original.credential.is_some()
             && (p.host != original.host
                 || p.user != original.user
                 || p.port != original.port
@@ -329,67 +474,18 @@ impl Editor {
                 || p.jump != original.jump
                 || p.config_file != original.config_file)
         {
-            p.credential = None;
-            if original.credential.is_some() && self.secret.stringValue().is_empty() {
-                return Err(
-                    "连接目标或认证配置已更改。请重新输入密码或口令，或勾选「解除凭据引用」。"
-                        .into(),
-                );
+            if self.secret().stringValue().is_empty() {
+                self.show_advanced(true);
+                return Err(FormError::validation(
+                    "连接目标已更改。请重新输入密码或口令，或勾选「解除凭据引用」。",
+                    "Connection details changed. Enter the password or passphrase again, or select “Unlink saved credential”.",
+                ));
             }
+            p.credential = None;
         }
-        p.validate()?;
+        p.validate().map_err(FormError::External)?;
         Ok(p)
     }
-}
-
-fn format_rule(f: &Forward) -> String {
-    match f.kind {
-        ForwardKind::Local => format!("L {} {} {} {}", f.bind, f.port, f.target, f.target_port),
-        ForwardKind::Remote => format!("R {} {} {} {}", f.bind, f.port, f.target, f.target_port),
-        ForwardKind::Dynamic => format!("D {} {}", f.bind, f.port),
-    }
-}
-
-fn parse_rules(rules: &str) -> Result<Vec<Forward>, String> {
-    let mut forwards = Vec::new();
-    for (line, rule) in rules.lines().enumerate() {
-        let tokens: Vec<_> = rule.split_whitespace().collect();
-        if tokens.is_empty() {
-            continue;
-        }
-        let err = |why: &str| format!("第 {} 行规则：{why}", line + 1);
-        let (kind, bind, port, target, target_port) = match tokens.as_slice() {
-            [kind, bind, port] if kind.eq_ignore_ascii_case("D") => {
-                (ForwardKind::Dynamic, *bind, *port, "", 0)
-            }
-            [kind, bind, port, target, target_port]
-                if kind.eq_ignore_ascii_case("L") || kind.eq_ignore_ascii_case("R") =>
-            {
-                let which = if kind.eq_ignore_ascii_case("L") {
-                    ForwardKind::Local
-                } else {
-                    ForwardKind::Remote
-                };
-                (
-                    which,
-                    *bind,
-                    *port,
-                    *target,
-                    target_port.parse().map_err(|_| err("目标端口无效"))?,
-                )
-            }
-            _ => return Err(err("请使用 L 或 R 加四个参数，或 D 加两个参数")),
-        };
-        let port = port.parse().map_err(|_| err("监听端口无效"))?;
-        forwards.push(Forward {
-            kind,
-            bind: bind.into(),
-            port,
-            target: target.into(),
-            target_port,
-        });
-    }
-    Ok(forwards)
 }
 
 #[cfg(test)]
@@ -397,26 +493,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rule_editor_round_trips_directions_and_ipv6() {
-        let src = "L ::1 15432 db.internal 5432\nR 127.0.0.1 18080 ::1 80\nD ::1 1080";
-        let normalized = parse_rules(src)
-            .unwrap()
-            .iter()
-            .map(format_rule)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(src, normalized);
-        assert!(parse_rules("\n \n").unwrap().is_empty());
+    fn duplicate_preserves_settings_with_independent_identity_and_credentials() {
+        let source = Profile {
+            name: "Database".into(),
+            host: "db".into(),
+            user: "alice".into(),
+            port: Some(2222),
+            identity: "~/.ssh/db".into(),
+            jump: "bastion".into(),
+            auto_start: true,
+            auto_reconnect: false,
+            max_retries: 5,
+            strict_host_key: false,
+            tags: vec!["work".into()],
+            credential: Some("saved-account".into()),
+            ..Profile::default()
+        };
+        let (copy, mode) = duplicate_seed(source.clone(), Lang::En);
+        assert!(matches!(
+            mode,
+            EditorMode::Duplicate {
+                needs_credential: true
+            }
+        ));
+        assert_ne!(copy.id, source.id);
+        assert_eq!(
+            copy,
+            Profile {
+                id: copy.id.clone(),
+                name: "Database Copy".into(),
+                credential: None,
+                ..source.clone()
+            }
+        );
+        assert!(copy.validate().is_ok());
+        assert_ne!(duplicate_seed(source, Lang::En).0.id, copy.id);
     }
 
     #[test]
-    fn bad_line_is_reported_without_returning_partial_rules() {
-        assert!(
-            parse_rules("D ::1 1080\nL localhost 80")
-                .unwrap_err()
-                .contains("第 2 行")
+    fn duplicate_preserves_forwarding_from_a_trusted_ssh_config() {
+        let source = Profile {
+            name: "Dev".into(),
+            host: "dev".into(),
+            forwards: Vec::new(),
+            config_file: Some("/trusted/config".into()),
+            ..Profile::default()
+        };
+        let (copy, mode) = duplicate_seed(source.clone(), Lang::Zh);
+        assert!(matches!(
+            mode,
+            EditorMode::Duplicate {
+                needs_credential: false
+            }
+        ));
+        assert_eq!(copy.name, "Dev 副本");
+        assert_eq!(copy.config_file, source.config_file);
+        assert!(copy.forwards.is_empty());
+        assert!(copy.validate().is_ok());
+    }
+
+    #[test]
+    fn ssh_address_preserves_aliases_ipv6_and_usernames() {
+        assert_eq!(split_destination(" alias ").unwrap(), ("", "alias"));
+        assert_eq!(split_destination("user@[::1]").unwrap(), ("user", "[::1]"));
+        assert_eq!(
+            split_destination("u@realm@fe80::1%en0").unwrap(),
+            ("u@realm", "fe80::1%en0")
         );
-        assert!(parse_rules("R ::1 abc localhost 80").is_err());
-        assert!(parse_rules("D ::1 100000").is_err());
+        for bad in ["@host", "user@", "host:22", "ssh host", "-oOption"] {
+            assert!(split_destination(bad).is_err());
+        }
     }
 }

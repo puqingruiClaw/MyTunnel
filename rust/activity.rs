@@ -1,4 +1,5 @@
-use crate::runtime::{Diagnostic, failure_reason};
+use crate::i18n::{Lang, lang};
+use crate::runtime::{Caption, Diagnostic, Message, failure_reason};
 use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString, NSUserDefaults};
@@ -24,7 +25,7 @@ enum Phase {
     Connecting,
     Connected,
     Reconnecting,
-    Failed(&'static str),
+    Failed(Caption),
 }
 
 impl Phase {
@@ -43,20 +44,26 @@ impl Phase {
             }
         }
     }
-    fn label(self) -> &'static str {
+    fn label(self) -> Caption {
         match self {
-            Self::Idle => "已停止",
-            Self::Connecting => "正在连接",
-            Self::Connected => "已连接",
-            Self::Reconnecting => "正在重连",
+            Self::Idle => Caption("已停止", "Stopped"),
+            Self::Connecting => Caption("正在连接", "Connecting"),
+            Self::Connected => Caption("已连接", "Connected"),
+            Self::Reconnecting => Caption("正在重连", "Reconnecting"),
             Self::Failed(reason) => reason,
         }
     }
 }
 
+struct LogEntry {
+    time: String,
+    name: String,
+    message: Message,
+}
+
 pub struct Activity {
     last: HashMap<String, Phase>,
-    lines: VecDeque<String>,
+    lines: VecDeque<LogEntry>,
     permission: Arc<AtomicU8>,
 }
 
@@ -82,7 +89,6 @@ impl Activity {
             self.last.insert(id.to_string(), phase);
         }
         let clean_name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
-        self.append(&clean_name, phase.label());
         if self.permission.load(Ordering::Acquire) == GRANTED
             && matches!(
                 phase,
@@ -91,7 +97,7 @@ impl Activity {
         {
             let content = UNMutableNotificationContent::new();
             content.setTitle(&NSString::from_str(&clean_name));
-            content.setBody(&NSString::from_str(phase.label()));
+            content.setBody(&NSString::from_str(phase.label().text(lang())));
             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
                 &NSString::from_str(&format!("mytunnel.connection.{id}")),
                 &content,
@@ -100,6 +106,7 @@ impl Activity {
             UNUserNotificationCenter::currentNotificationCenter()
                 .addNotificationRequest_withCompletionHandler(&request, None);
         }
+        self.append(clean_name, Message::Label(phase.label()));
     }
 
     pub fn record_diagnostic(&mut self, event: &Diagnostic) {
@@ -109,15 +116,18 @@ impl Activity {
             &event.name
         };
         let clean_name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
-        self.append(&clean_name, &event.message);
+        self.append(clean_name, event.message.clone());
     }
 
-    fn append(&mut self, name: &str, message: &str) {
+    fn append(&mut self, name: String, message: Message) {
         if self.lines.len() == CAPACITY {
             self.lines.pop_front();
         }
-        self.lines
-            .push_back(format!("{}  {}  {}", local_time(), name, message));
+        self.lines.push_back(LogEntry {
+            time: local_time(),
+            name,
+            message,
+        });
     }
 
     pub fn forget(&mut self, id: &str) {
@@ -125,12 +135,23 @@ impl Activity {
     }
 
     pub fn text(&self, filter: &str) -> String {
+        self.text_in(filter, lang())
+    }
+
+    fn text_in(&self, filter: &str, language: Lang) -> String {
         let filter = filter.trim().to_lowercase();
         self.lines
             .iter()
             .rev()
+            .map(|line| {
+                format!(
+                    "{}  {}  {}",
+                    line.time,
+                    line.name,
+                    line.message.text(language)
+                )
+            })
             .filter(|line| filter.is_empty() || line.to_lowercase().contains(&filter))
-            .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -230,8 +251,23 @@ mod tests {
             "Failed: SSH authentication failed for sensitive-test-value",
         );
         assert_eq!(a.text("orders").lines().count(), 2);
-        assert!(a.text("orders").lines().next().unwrap().contains("已连接"));
-        assert!(a.text("认证").contains("Build"));
+        assert!(
+            a.text_in("orders", Lang::Zh)
+                .lines()
+                .next()
+                .unwrap()
+                .contains("已连接")
+        );
+        assert!(
+            a.text_in("orders", Lang::En)
+                .lines()
+                .next()
+                .unwrap()
+                .contains("Connected")
+        );
+        assert!(a.text_in("认证", Lang::Zh).contains("Build"));
+        assert!(a.text_in("authentication", Lang::En).contains("Build"));
+        assert!(!a.text_in("", Lang::En).contains("sensitive-test-value"));
         assert!(!a.text("").contains("sensitive-test-value"));
         assert!(!a.notifications_enabled());
         a.forget("a");
@@ -246,11 +282,24 @@ mod tests {
         activity.record_diagnostic(&Diagnostic {
             profile_id: "a".into(),
             name: "Ord\ners".into(),
-            message: "OpenSSH 已确认转发  -D 127.0.0.1:1080".into(),
+            message: Message::Failure {
+                stage: Caption("会话中断", "Session interrupted"),
+                reason: failure_reason("SSH connection timed out: private-marker"),
+                retry: Some((2, 3)),
+            },
         });
         let filtered = activity.text("Orders");
         assert_eq!(filtered.lines().count(), 2);
-        assert!(filtered.lines().next().unwrap().contains("127.0.0.1:1080"));
+        assert!(
+            activity
+                .text_in("2 秒后进行第 3 次重连", Lang::Zh)
+                .contains("Orders")
+        );
+        let english = activity.text_in("retry #3", Lang::En);
+        assert!(
+            english.contains("Orders  Session interrupted (Connection timed out). Retry #3 in 2 s")
+        );
+        assert!(!english.contains("private-marker"));
         assert!(!activity.notifications_enabled());
     }
 

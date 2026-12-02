@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# linuxserver/openssh-server 默认 AllowTcpForwarding=no。
-# 这里在 sshd 启动前打开 TCP forwarding，供 T1.3 SOCKS/-L/-R 冒烟使用。
-# 本脚本会被 s6-overlay 在 openssh init 之后、sshd 启动之前执行。
+# linuxserver/openssh-server defaults to AllowTcpForwarding=no.
+# Enable TCP forwarding for the T1.3 SOCKS, -L, and -R smoke tests.
+# s6-overlay runs this script after OpenSSH initialization and before sshd starts.
 set -eu
 
 CONF=/etc/ssh/sshd_config
@@ -11,7 +11,7 @@ if [ -f "$CONF" ]; then
   else
     echo 'AllowTcpForwarding yes' >> "$CONF"
   fi
-  # 允许 -R (远端转发) 也走通，但仍保持 GatewayPorts=no（不绑到 0.0.0.0）
+  # Allow remote forwarding (-R) while keeping GatewayPorts=no to avoid wildcard binds.
   if grep -qE '^\s*GatewayPorts' "$CONF"; then
     sed -i -E 's|^\s*GatewayPorts.*|GatewayPorts no|' "$CONF"
   fi

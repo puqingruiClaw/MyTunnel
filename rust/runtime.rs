@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 mod command;
 mod diagnostics;
 pub use diagnostics::Diagnostic;
-pub(crate) use diagnostics::failure_reason;
-use diagnostics::{ForwardReport, record};
+pub(crate) use diagnostics::{Caption, Message, failure_reason};
+use diagnostics::{ConfirmedForward, ForwardReport, record};
 
 const SSH: &str = "/usr/bin/ssh";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(90);
@@ -52,29 +52,44 @@ impl Manager {
         {
             return Ok(());
         }
-        profile.validate().inspect_err(|_| {
-            record(
-                &mut self.diagnostics,
-                profile,
-                "启动失败，连接设置无效".into(),
-            );
-        })?;
-        let attempt = Attempt::new(profile).inspect_err(|_| {
-            record(
-                &mut self.diagnostics,
-                profile,
-                "启动失败，无法初始化 SSH 会话".into(),
-            );
-        })?;
+        let attempt = profile
+            .validate()
+            .map_err(|e| {
+                (
+                    e,
+                    Caption(
+                        "启动失败，连接设置无效",
+                        "Cannot start: invalid connection settings",
+                    ),
+                )
+            })
+            .and_then(|()| {
+                Attempt::new(profile).map_err(|e| {
+                    (
+                        e,
+                        Caption(
+                            "启动失败，无法初始化 SSH 会话",
+                            "Cannot start the SSH session",
+                        ),
+                    )
+                })
+            });
+        let (state, result) = match attempt {
+            Ok(attempt) => (State::Running(Box::new(attempt)), Ok(())),
+            Err((reason, stage)) => {
+                record(&mut self.diagnostics, profile, Message::Label(stage));
+                (State::Failed(reason.clone()), Err(reason))
+            }
+        };
         self.entries.insert(
             profile.id.clone(),
             Entry {
                 profile: profile.clone(),
                 retries: 0,
-                state: State::Running(Box::new(attempt)),
+                state,
             },
         );
-        Ok(())
+        result
     }
 
     pub fn stop(&mut self, id: &str) {
@@ -99,7 +114,7 @@ impl Manager {
         self.diagnostics.drain(..).collect()
     }
 
-    pub fn confirmed_forwards(&self, id: &str) -> &[String] {
+    pub(crate) fn confirmed_forwards(&self, id: &str) -> &[ConfirmedForward] {
         match self.entries.get(id).map(|entry| &entry.state) {
             Some(State::Running(attempt)) if attempt.connected => &attempt.confirmed_forwards,
             _ => &[],
@@ -131,7 +146,7 @@ impl Manager {
                                 record(
                                     &mut self.diagnostics,
                                     &entry.profile,
-                                    format!("OpenSSH 已确认转发  {rule}"),
+                                    Message::Confirmed(rule.clone()),
                                 );
                             }
                         }
@@ -139,17 +154,23 @@ impl Manager {
                             record(
                                 &mut self.diagnostics,
                                 &entry.profile,
-                                "SSH 认证成功，已向 OpenSSH 提交转发请求".into(),
+                                Message::Label(Caption(
+                                    "SSH 认证成功，已向 OpenSSH 提交转发请求",
+                                    "SSH authenticated. Forwarding requested from OpenSSH.",
+                                )),
                             );
                         }
                         Ok(()) => {}
                         Err(failure) => {
                             let stage = if was_connected {
-                                "会话中断"
+                                Caption("会话中断", "Session interrupted")
                             } else if was_forwarding || attempt.socket.path.exists() {
-                                "申请转发失败"
+                                Caption("申请转发失败", "Forwarding request failed")
                             } else {
-                                "建立 SSH 连接或认证失败"
+                                Caption(
+                                    "建立 SSH 连接或认证失败",
+                                    "SSH connection or authentication failed",
+                                )
                             };
                             let reason = failure_reason(failure.message);
                             let budget = entry.profile.max_retries;
@@ -162,18 +183,22 @@ impl Manager {
                                 record(
                                     &mut self.diagnostics,
                                     &entry.profile,
-                                    format!(
-                                        "{stage}（{reason}），{} 秒后进行第 {} 次重连",
-                                        delay.as_secs(),
-                                        entry.retries
-                                    ),
+                                    Message::Failure {
+                                        stage,
+                                        reason,
+                                        retry: Some((delay.as_secs(), entry.retries)),
+                                    },
                                 );
                                 entry.state = State::Waiting(now + delay);
                             } else {
                                 record(
                                     &mut self.diagnostics,
                                     &entry.profile,
-                                    format!("{stage}（{reason}）"),
+                                    Message::Failure {
+                                        stage,
+                                        reason,
+                                        retry: None,
+                                    },
                                 );
                                 entry.state = State::Failed(failure.message.into());
                             }
@@ -187,7 +212,10 @@ impl Manager {
                             record(
                                 &mut self.diagnostics,
                                 &entry.profile,
-                                "重连失败，无法初始化 SSH 会话".into(),
+                                Message::Label(Caption(
+                                    "重连失败，无法初始化 SSH 会话",
+                                    "Cannot reconnect: failed to initialize the SSH session",
+                                )),
                             );
                             State::Failed(message)
                         }
@@ -207,7 +235,7 @@ struct Attempt {
     _broker: Option<Broker>,
     started: Instant,
     connected: bool,
-    confirmed_forwards: Vec<String>,
+    confirmed_forwards: Vec<ConfirmedForward>,
     allocated_ports: Vec<Option<u16>>,
     remote_stdout: Option<UnixStream>,
     remote_port_numbers: Vec<u8>,
@@ -428,7 +456,7 @@ fn add_forward(command: &mut Command, rule: &Forward) -> Result<Option<u16>, Fai
     Ok((rule.port == 0 && listen_port != 0).then_some(listen_port))
 }
 
-fn ssh_address(host: &str) -> String {
+pub(crate) fn ssh_address(host: &str) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
     } else {
@@ -749,14 +777,20 @@ mod tests {
             ..Profile::default()
         };
         let mut manager = Manager::new();
-        assert!(manager.start(&p).is_err());
-        assert_eq!(manager.status(&p.id), "Idle");
+        let reason = manager.start(&p).unwrap_err();
+        assert_eq!(manager.status(&p.id), format!("Failed: {reason}"));
         let diagnostics = manager.take_diagnostics();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].profile_id, p.id);
-        assert_eq!(diagnostics[0].message, "启动失败，连接设置无效");
+        assert_eq!(
+            diagnostics[0].message.text(crate::i18n::Lang::Zh),
+            "启动失败，连接设置无效"
+        );
         assert!(manager.take_diagnostics().is_empty());
         assert!(manager.confirmed_forwards(&p.id).is_empty());
+        assert!(manager.active_profile(&p.id).is_none());
+        manager.stop(&p.id);
+        assert_eq!(manager.status(&p.id), "Idle");
     }
 
     #[test]

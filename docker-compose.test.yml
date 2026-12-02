@@ -1,24 +1,24 @@
-# MyTunnel 测试基础设施 · docker-compose
+# MyTunnel Docker Compose test services
 #
-# 为本地 SSH 登录和转发测试提供独立的 sshd 服务与 HTTP 目标。
+# Isolated sshd and HTTP target for local SSH login and forwarding tests.
 #
-# 用法：
-#   docker compose -f docker-compose.test.yml up -d          # 起服务
-#   docker compose -f docker-compose.test.yml logs -f sshd   # 看日志
-#   docker compose -f docker-compose.test.yml down -v        # 停服务并清数据卷
+# Usage:
+#   docker compose -f docker-compose.test.yml up -d          # Start services
+#   docker compose -f docker-compose.test.yml logs -f sshd   # Follow sshd logs
+#   docker compose -f docker-compose.test.yml down -v        # Stop and remove volumes
 #
-# 连接验证：
+# Verify the connection:
 #   ssh -p 2222 -i Tests/Fixtures/ssh-keys/tester_ed25519 \
 #       -o UserKnownHostsFile=Tests/Fixtures/known_hosts \
 #       tester@127.0.0.1 echo ok
 #
-# 组件说明：
-#   - sshd          : 提供 SSH 服务，暴露宿主机 2222；仅公钥登录（禁用密码）
-#   - target-http   : nginx，仅暴露在 compose 内部网络的 80 端口，用于验证
-#                     Local Forward（-L 8080:target-http:80）与 SOCKS 代理
+# Services:
+#   sshd          SSH on host port 2222, with public-key authentication only.
+#   target-http   nginx on port 80 inside the Compose network, used to verify
+#                 local forwarding (-L 8080:target-http:80) and the SOCKS proxy.
 #
-# 网络：mytunnel_test（自建 bridge），target-http **不**对外暴露端口，
-#      只能从 sshd 内部访问，确保测试真的走了 SSH 隧道而非本机直连。
+# The mytunnel_test bridge publishes no host port for target-http. Tests reach the
+# target through sshd so that a successful request exercises the SSH tunnel.
 
 name: mytunnel-test
 
@@ -40,21 +40,21 @@ services:
     ports:
       - "127.0.0.1:2222:2222"
     volumes:
-      # 预置公钥：容器启动脚本会把 /config/authorized_keys/tester.pub
-      # 塞进 tester 用户的 ~/.ssh/authorized_keys
+      # The container startup script installs /config/authorized_keys/tester.pub
+      # in the tester account's ~/.ssh/authorized_keys.
       - ./Tests/Fixtures/ssh-keys/tester_ed25519.pub:/config/authorized_keys/tester.pub:ro
-      # 固定 host key —— 挂到 **具体文件**（而非整个目录）。
-      # linuxserver/openssh-server 的 init 脚本会把 /etc/ssh 变成
-      # /config/ssh_host_keys 的 symlink，且需要该目录**可写**以拷入
-      # 生成的 sshd_config。因此我们只锁定 4 个 host key 文件为只读，
-      # 让目录本身仍在容器可写层里。
+      # Mount individual host key files. linuxserver/openssh-server initialization
+      # makes /etc/ssh a symlink to /config/ssh_host_keys and copies the generated
+      # sshd_config into that directory, which must stay writable.
+      # Read-only mounts for these four files keep the keys stable while leaving
+      # the parent directory in the container's writable layer.
       - ./Tests/Fixtures/sshd-host-keys/ssh_host_ed25519_key:/config/ssh_host_keys/ssh_host_ed25519_key:ro
       - ./Tests/Fixtures/sshd-host-keys/ssh_host_ed25519_key.pub:/config/ssh_host_keys/ssh_host_ed25519_key.pub:ro
       - ./Tests/Fixtures/sshd-host-keys/ssh_host_rsa_key:/config/ssh_host_keys/ssh_host_rsa_key:ro
       - ./Tests/Fixtures/sshd-host-keys/ssh_host_rsa_key.pub:/config/ssh_host_keys/ssh_host_rsa_key.pub:ro
-      # 打开 AllowTcpForwarding=yes（linuxserver 默认 no，会导致 -D/-L/-R 全部
-      # 被 sshd 以 "administratively prohibited" 拒绝）。脚本会在 sshd 启动前
-      # 由 s6-overlay 的 custom-cont-init.d 阶段执行。
+      # Enable AllowTcpForwarding before sshd starts. The image defaults to no,
+      # which rejects -D, -L, and -R with "administratively prohibited".
+      # s6-overlay runs the script during the custom-cont-init.d stage.
       - ./Tests/Fixtures/custom-cont-init.d/10-enable-forwarding.sh:/custom-cont-init.d/10-enable-forwarding.sh:ro
     healthcheck:
       test: ["CMD", "sh", "-c", "nc -z localhost 2222 || exit 1"]
@@ -70,7 +70,7 @@ services:
     container_name: mytunnel-test-target
     hostname: target-http
     restart: "no"
-    # 故意不 expose 到宿主机，只能通过 sshd 隧道访问
+    # Keep the target off host ports so clients reach it through the SSH tunnel.
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost/"]
       interval: 3s

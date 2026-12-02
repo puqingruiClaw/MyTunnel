@@ -1,42 +1,48 @@
 # MyTunnel
 
-MyTunnel 是用 Rust 和 AppKit 编写的 macOS 原生 SSH 隧道管理器。它调用系统 OpenSSH，可以沿用终端里配好的主机别名、私钥和跳板，并在菜单栏管理多条隧道。
+MyTunnel is a native macOS SSH tunnel manager written in Rust with AppKit. It uses the system OpenSSH client, so you can reuse the host aliases, private keys, and jump hosts you use in Terminal and manage multiple tunnels from the menu bar.
 
-![MyTunnel 主窗口：按名称、主机或标签查找隧道，查看转发规则并启停连接](docs/guides/rust-main-window.png)
+![MyTunnel's main window with tunnel search by name, host, or tag, forwarding rules, and connection controls](docs/guides/rust-main-window.png)
 
-## 快速开始
+## Quick start
 
-从源码构建需要 macOS 14 或更高版本、Xcode 命令行工具，以及 Rust 1.89 或更高版本。在仓库根目录执行以下命令，即可用发布配置构建并打开应用。
+Building from source requires macOS 14 or later, the Xcode Command Line Tools, and Rust 1.89 or later. From the repository root, build and open the release app:
 
 ```sh
 make app-open
 ```
 
-已有 `MyTunnel.app` 的用户可以直接打开应用。若要生成可拖入「应用程序」的安装镜像，运行 `make dmg`，产物位于 `dist/rust/`。本地构建默认使用 ad-hoc 签名，尚未经 Apple 公证。
+If you already have `MyTunnel.app`, open it directly. To create a disk image for drag-and-drop installation in Applications, run `make dmg`. The output is in `dist/rust/`. Local builds use an ad-hoc signature by default and have not been notarized by Apple.
 
-## 连接第一条隧道
+Choose **MyTunnel → Language → English** or **Simplified Chinese** to switch languages at any time. On first launch, MyTunnel uses your macOS language preferences. It remembers subsequent selections.
 
-1. 在「文件 → 导入 SSH 配置」中选择可信的 SSH 配置文件，例如 `~/.ssh/config`。MyTunnel 保留别名和文件路径，连接时由 OpenSSH 读取 `Include`、`ProxyJump` 和身份配置。
-2. 已有 `LocalForward`、`RemoteForward` 或 `DynamicForward` 的主机可直接连接。若只有主机别名，点击「编辑」添加规则。例如，`L 127.0.0.1 15432 db.internal 5432` 会通过该主机把本机端口 15432 转发到数据库。
-3. 点击「连接」。对于上述示例，数据库客户端连接 `127.0.0.1:15432` 即可。关闭主窗口后，仍可从菜单栏查看状态、停止或重连。
+## Connect your first tunnel
 
-迁移已有脚本时，可在隧道详情中查看并复制等效 SSH 命令，对照 OpenSSH 已确认的转发规则，并从会话记录检查连接过程。[核对 SSH 命令和转发](docs/guides/rust-app.md#核对-ssh-命令和转发)
+1. Choose **File → Import SSH Config…** and select a trusted SSH configuration file, such as `~/.ssh/config`. MyTunnel keeps the alias and file path. When you connect, OpenSSH reads the file's `Include`, `ProxyJump`, and identity settings.
+2. If the host already defines a `LocalForward`, `RemoteForward`, or `DynamicForward`, you can connect immediately. For an alias without forwarding rules, click **Edit → Add Rule**, choose **Local**, enter `15432` for the listen address and `db.internal:5432` for the destination.
+3. Click **Connect**. For this example, point your database client at `127.0.0.1:15432`. After you close the main window, you can still check status, stop a tunnel, or reconnect from the menu bar.
 
-新配置默认要求主机密钥已登记。第一次连接新主机时，应先核对指纹。密码和私钥口令保存在 macOS 登录钥匙串。详细操作见[使用指南](docs/guides/rust-app.md)。
+To create a tunnel manually, enter `user@host` or an SSH alias in **SSH address**, add a forwarding rule, and save. The name defaults to the hostname. The **Advanced** tab contains the SSH port, jump hosts, private key, and reconnect settings. [Create and edit tunnels](docs/guides/rust-app.md#create-your-first-tunnel)
 
-## 从旧版或 Core Tunnel 迁移
+Select a saved tunnel and click **Duplicate…** to edit a copy, or **Export…** to save that tunnel as JSON. Use the **File** menu to export all tunnels or import a saved file. [Copy and transfer saved tunnels](docs/guides/rust-app.md#copy-and-transfer-saved-tunnels)
 
-旧版 MyTunnel 用户可先退出 Swift 版，再从「文件 → 导入旧版 MyTunnel 配置」选择 `store.sqlite`。新版只读导入已配置的隧道，数据单独保存。[旧版迁移说明](docs/guides/rust-app.md#从旧版-mytunnel-迁移)
+When migrating scripts, open the tunnel details to copy the equivalent SSH command, compare the forwarding rules that OpenSSH confirmed, and inspect the connection in the session log. [Check the SSH command and forwarding rules](docs/guides/rust-app.md#check-the-ssh-command-and-forwarding-rules)
 
-从 Core Tunnel 切换时，可复用已有的 OpenSSH 配置，或手工创建本地、远程和 SOCKS 转发。当前版本尚不支持 `.coretunnel` 专有备份、云同步和 AppleScript 自动化。
+New profiles require a known host key by default. Verify the fingerprint before connecting to a new host for the first time. Passwords and private-key passphrases are stored in the macOS login keychain. [User guide](docs/guides/rust-app.md)
 
-## 开发与验证
+## Migrate from an earlier version or Core Tunnel
 
-| 命令 | 用途 |
+If you used the Swift version of MyTunnel, quit it first. In the new app, choose **File → Import Legacy MyTunnel Profiles…** and select `store.sqlite`. MyTunnel opens the old database read-only and saves imported tunnels in a separate store. [Legacy migration guide](docs/guides/rust-app.md#migrate-from-the-swift-version-of-mytunnel)
+
+If you are moving from Core Tunnel, reuse your OpenSSH configuration or create local, remote, and SOCKS forwards manually. Proprietary `.coretunnel` backups, cloud sync, and AppleScript automation are currently unsupported.
+
+## Development and verification
+
+| Command | Purpose |
 | --- | --- |
-| `cargo run --locked` | 运行开发版 |
-| `make test` | 运行 Rust 单元测试 |
-| `make lint` | 检查 rustfmt 与 Clippy |
-| `python3 scripts/test-rust-ssh.py` | 启动隔离的本机测试服务，验证真实 SSH 数据传输和认证。测试用 Python 环境需要 `asyncssh` 和 `bcrypt`。 |
+| `cargo run --locked` | Run the development build. |
+| `make test` | Run the Rust unit tests. |
+| `make lint` | Check formatting with rustfmt and lint with Clippy. |
+| `python3 scripts/test-rust-ssh.py` | Start isolated local services and test SSH data transfer and authentication. Requires `asyncssh` and `bcrypt` in the test Python environment. |
 
-[项目进度与验证](ROADMAP.md) · [开发约定](AGENTS.md)
+[Project status and verification](ROADMAP.md) · [Development guidelines](AGENTS.md)
