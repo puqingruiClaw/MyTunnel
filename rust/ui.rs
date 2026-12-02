@@ -284,6 +284,45 @@ define_class!(
 
 const PROFILE_ROW_HEIGHT: f64 = 34.;
 
+define_class!(
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    struct InactiveSwitchTint;
+
+    impl InactiveSwitchTint {
+        // All input, including clicks that activate the window, belongs to NSSwitch.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, _: NSPoint) -> Option<Object<NSView>> { None }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let track = self.bounds();
+            let height = track.size.height;
+            let width = track.size.width;
+            NSColor::controlAccentColor().setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(track, height / 2., height / 2.).fill();
+
+            let knob_height = height - 4.;
+            let knob_width = (width - height + 2.).max(knob_height);
+            let x = if self.userInterfaceLayoutDirection() == NSUserInterfaceLayoutDirection::RightToLeft {
+                2.
+            } else {
+                width - knob_width - 2.
+            };
+            NSColor::whiteColor().setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                rect(x, 2., knob_width, knob_height), knob_height / 2., knob_height / 2.,
+            ).fill();
+        }
+    }
+);
+
+impl InactiveSwitchTint {
+    fn should_show(key_window: bool, enabled: bool, state: NSControlStateValue) -> bool {
+        !key_window && enabled && state == NSControlStateValueOn
+    }
+}
+
 fn rounded_fill(parent: &NSView, frame: NSRect, radius: f64, color: &NSColor) -> Object<NSBox> {
     let shape = NSBox::initWithFrame(NSBox::alloc(parent.mtm()), frame);
     shape.setBoxType(NSBoxType::Custom);
@@ -378,6 +417,7 @@ struct Chrome {
     query: Object<NSSearchField>,
     all_label: Object<NSTextField>,
     all_switch: Object<NSSwitch>,
+    inactive_switch_tint: Object<InactiveSwitchTint>,
     metrics: overview::Metrics,
     more: Object<NSButton>,
     title: Object<NSTextField>,
@@ -397,6 +437,7 @@ impl Chrome {
     fn new(d: &Delegate) -> Self {
         let mtm = d.mtm();
         let window = make_window(mtm, "MyTunnel", 852., 494.);
+        window.setDelegate(Some(ProtocolObject::from_ref(d)));
         let root = window.contentView().expect("window content view");
         let sidebar = NSVisualEffectView::initWithFrame(
             NSVisualEffectView::alloc(mtm),
@@ -428,6 +469,19 @@ impl Chrome {
             all_switch.setAction(Some(sel!(toggleAll:)));
         }
         add(&sidebar, &all_switch);
+        let size = all_switch.intrinsicContentSize();
+        let center = all_switch.frame().mid();
+        let track = rect(
+            center.x - size.width / 2.,
+            center.y - size.height / 2.,
+            size.width,
+            size.height,
+        );
+        let inactive_switch_tint: Object<InactiveSwitchTint> =
+            unsafe { msg_send![InactiveSwitchTint::alloc(mtm), initWithFrame: track] };
+        inactive_switch_tint.setAccessibilityElement(false);
+        inactive_switch_tint.setHidden(true);
+        add(&sidebar, &inactive_switch_tint);
         let query = search(
             &sidebar,
             d,
@@ -524,6 +578,7 @@ impl Chrome {
             query,
             all_label,
             all_switch,
+            inactive_switch_tint,
             metrics,
             more,
             title,
@@ -580,6 +635,15 @@ impl Chrome {
         }
     }
 
+    fn update_switch_tint(&self, key_window: bool) {
+        self.inactive_switch_tint
+            .setHidden(!InactiveSwitchTint::should_show(
+                key_window,
+                self.all_switch.isEnabled(),
+                self.all_switch.state(),
+            ));
+    }
+
     fn draw(&self, d: &Delegate, state: &Workspace, statuses: &[String]) {
         let active = statuses
             .iter()
@@ -594,6 +658,7 @@ impl Chrome {
         self.all_switch.setEnabled(total != 0);
         self.all_switch
             .setState(all_enabled(statuses, state.bulk_requested) as isize);
+        self.update_switch_tint(self.window.isKeyWindow());
         self.count.setStringValue(&string(&count));
         for old in self.rows.subviews().iter() {
             old.removeFromSuperview();
@@ -940,6 +1005,16 @@ define_class!(
     #[ivars = Ivars]
     struct Delegate;
     unsafe impl NSObjectProtocol for Delegate {}
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _: &NSNotification) {
+            if let Some(chrome) = self.ivars().chrome.get() { chrome.update_switch_tint(true); }
+        }
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _: &NSNotification) {
+            if let Some(chrome) = self.ivars().chrome.get() { chrome.update_switch_tint(false); }
+        }
+    }
     unsafe impl NSMenuItemValidation for Delegate {
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
@@ -1447,6 +1522,22 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod profile_display_tests {
     use super::*;
+
+    #[test]
+    fn background_tint_follows_the_enabled_on_switch() {
+        for (key_window, enabled, state, expected) in [
+            (false, true, NSControlStateValueOn, true),
+            (true, true, NSControlStateValueOn, false),
+            (false, false, NSControlStateValueOn, false),
+            (false, true, NSControlStateValueOff, false),
+            (false, true, NSControlStateValueMixed, false),
+        ] {
+            assert_eq!(
+                InactiveSwitchTint::should_show(key_window, enabled, state),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn all_switch_tracks_mixed_connections_and_batch_failures() {
